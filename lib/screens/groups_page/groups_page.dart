@@ -120,7 +120,7 @@ class _GroupsPageState extends State<GroupsPage> {
         leading: _getGroupIcon(group.type),
         title: Text(group.name),
         subtitle: Text(
-          '${group.members.length + 1} members • ${_formatDate(group.createdAt)}',
+          '${group.members.length} members • ${_formatDate(group.createdAt)}',
         ),
         onTap: () => Navigator.push(
           context,
