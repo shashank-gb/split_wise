@@ -64,11 +64,12 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
     if (_formKey.currentState!.validate()) {
       try {
         final groupService = Provider.of<GroupService>(context, listen: false);
-        await groupService.createGroup(
+        final groupId = await groupService.createGroup(
           name: _nameController.text,
           type: _selectedType,
         );
-        if (mounted) Navigator.pop(context);
+        await Future.delayed(const Duration(milliseconds: 300));
+        Navigator.pop(context, groupId);
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

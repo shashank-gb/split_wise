@@ -7,20 +7,22 @@ class GroupService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
   // Create a new group
-  Future<void> createGroup({
+  Future<String> createGroup({
     required String name,
     required GroupType type,
   }) async {
     final user = _auth.currentUser;
     if (user == null) throw Exception('User not authenticated');
 
-    await _firestore.collection('groups').add({
+    final docRef = await _firestore.collection('groups').add({
       'name': name,
       'type': groupTypeToString(type), // Convert enum to string
       'createdBy': user.uid,
-      'members': [],
+      'members': [user.displayName!],
       'createdAt': FieldValue.serverTimestamp(),
     });
+
+    return docRef.id;
   }
 
   Future<void> updateGroup({
