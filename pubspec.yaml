@@ -43,6 +43,7 @@ dependencies:
   provider: ^6.1.5
   intl: ^0.20.2
   fluttericon: ^2.0.0
+  collection: ^1.19.1
 
 dev_dependencies:
   flutter_test:
