@@ -2,11 +2,13 @@ class Edge {
   final String from;
   final String to;
   final double amount;
+  late bool isSettled;
 
   Edge({
     required this.from,
     required this.to,
-    required this.amount
+    required this.amount,
+    this.isSettled = false
   });
 
   @override

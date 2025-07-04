@@ -16,6 +16,17 @@ class ExpenseService {
         .toList());
   }
 
+  Future<List<Expense>> fetchExpensesOfGroup(String groupName) async {
+    final snapshot = await _firestore
+        .collection('expenses')
+        .where('groupName', isEqualTo: groupName)
+        .get();
+
+    return snapshot.docs.map(
+            (doc) => Expense.fromMap(doc.data(), doc.id))
+        .toList();
+  }
+
   Future<void> addExpense({
     required String description,
     required double amount,

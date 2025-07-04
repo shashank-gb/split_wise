@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:split_wise/firebase/group_service.dart';
 import 'package:split_wise/models/group.dart';
 import 'package:split_wise/screens/groups_page/create_group_screen.dart';
-import 'package:split_wise/screens/groups_page/group_details_screen.dart';
+import 'package:split_wise/screens/groups_page/group_expenses_screen.dart';
 
 class GroupsPage extends StatefulWidget {
   const GroupsPage({super.key});
@@ -125,7 +125,7 @@ class _GroupsPageState extends State<GroupsPage> {
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => GroupDetailsScreen(group: group),
+            builder: (context) => GroupExpensesScreen(group: group),
           ),
         ),
       ),

@@ -1,25 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:split_wise/compute/balance_calculator.dart';
 import 'package:split_wise/firebase/expense_service.dart';
 import 'package:split_wise/firebase/group_service.dart';
 import 'package:split_wise/models/expense.dart';
 import 'package:split_wise/models/group.dart';
 import 'package:split_wise/screens/groups_page/add_expense_screen.dart';
 import 'package:split_wise/screens/groups_page/add_friends_to_group.dart';
+import 'package:split_wise/screens/groups_page/balances_page.dart';
 import 'package:split_wise/screens/groups_page/group_settings_page.dart';
 import 'package:split_wise/screens/home_screen.dart';
 
-class GroupDetailsScreen extends StatefulWidget {
+import '../../models/edge.dart';
+
+class GroupExpensesScreen extends StatefulWidget {
   final Group group;
 
-  const GroupDetailsScreen({super.key, required this.group});
+  const GroupExpensesScreen({super.key, required this.group});
 
   @override
-  State<GroupDetailsScreen> createState() => _GroupDetailsScreenState();
+  State<GroupExpensesScreen> createState() => _GroupExpensesScreenState();
 }
 
-class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
+class _GroupExpensesScreenState extends State<GroupExpensesScreen> {
   @override
   Widget build(BuildContext context) {
     final expenseService = Provider.of<ExpenseService>(context, listen: false);
@@ -50,7 +54,8 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (context) => GroupSettingsPage(group: widget.group),
+                    builder: (context) =>
+                        GroupSettingsPage(group: widget.group),
                   ),
                 );
               },
@@ -60,10 +65,12 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         body: Column(
           children: [
             // Horizontal scrollable buttons
-            _buildActionButtons(),
+            _buildActionButtons(expenseService),
             StreamBuilder<List<String>>(
-                stream: groupService.getGroupMembersByGroupName(widget.group.name),
-                builder: (context, snapshot) {
+              stream: groupService.getGroupMembersByGroupName(
+                widget.group.name,
+              ),
+              builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const CircularProgressIndicator();
                 }
@@ -79,7 +86,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   return Expanded(child: _buildExpensesList(expenseService));
                 }
               },
-            )
+            ),
           ],
         ),
         floatingActionButton: FloatingActionButton(
@@ -100,26 +107,47 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
     );
   }
 
-  Widget _buildActionButtons() {
+  Future<List<Edge>> getSettlements(ExpenseService expenseService) async {
+    final expenses = await expenseService.fetchExpensesOfGroup(
+      widget.group.name,
+    );
+    return BalanceCalculator.calculateSettlements(BalanceCalculator.calculateNetBalances(expenses));
+  }
+
+  Widget _buildActionButtons(ExpenseService expenseService) {
     return SizedBox(
       height: 60,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: 16.0),
         children: [
-          _buildActionButton("Settle Up", 0, Color(0xFF2196F3)),
-          _buildActionButton("Balances", 1, Color(0xFF424242)),
-          _buildActionButton("Export", 3, Color(0xFF424242)),
+          _buildActionButton("Settle Up", 0, Color(0xFF2196F3), () {}),
+          _buildActionButton("Balances", 1, Color(0xFF424242), () async {
+            List<Edge> settlements = await getSettlements(expenseService);
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(
+                builder: (context) =>
+                    BalancesPage(settlements: settlements),
+              ),
+            );
+          }),
+          _buildActionButton("Export", 3, Color(0xFF424242), () {}),
         ],
       ),
     );
   }
 
-  Widget _buildActionButton(String label, int index, Color color) {
+  Widget _buildActionButton(
+    String label,
+    int index,
+    Color color,
+    VoidCallback onTap,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 8.0),
       child: InkWell(
-        onTap: () {},
+        onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -144,9 +172,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
   Widget _buildAddMembersCard(BuildContext context, GroupService groupService) {
     return Card(
       margin: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -154,10 +180,7 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
           children: [
             const Text(
               "You're the only one here",
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 16),
             const Text(
@@ -174,7 +197,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   icon: const Icon(Icons.share),
                   label: const Text("Share Link"),
                   style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                   ),
                 ),
                 ElevatedButton.icon(
@@ -182,7 +208,10 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
                   icon: const Icon(Icons.person_add),
                   label: const Text("Add Members"),
                   style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                   ),
                 ),
               ],
@@ -204,9 +233,9 @@ class _GroupDetailsScreenState extends State<GroupDetailsScreen> {
         subject: 'Join my expense group',
       );*/
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to share: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to share: $e')));
     }
   }
 
