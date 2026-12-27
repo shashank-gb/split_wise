@@ -1,18 +1,32 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:split_wise/auth_services.dart';
 import 'package:split_wise/firebase/expense_service.dart';
 import 'package:split_wise/firebase/group_service.dart';
+import 'package:split_wise/models/expense.dart';
+import 'package:split_wise/models/group_member.dart';
+import 'package:split_wise/services/ad_frequency_manager.dart';
+import 'package:split_wise/services/ad_manager.dart';
+import 'package:split_wise/theme/app_theme.dart';
+import 'package:split_wise/theme/custom_widgets.dart';
+
+class _MemberEntry {
+  final String id;
+  final GroupMember member;
+  _MemberEntry(this.id, this.member);
+}
 
 class AddExpenseScreen extends StatefulWidget {
   final String groupId;
   final String groupName;
+  final Expense? expense;
 
   const AddExpenseScreen({
     super.key,
     required this.groupId,
     required this.groupName,
+    this.expense,
   });
 
   @override
@@ -25,157 +39,283 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   final TextEditingController _amountController = TextEditingController();
   final TextEditingController _dateController = TextEditingController();
   final TextEditingController _paidByController = TextEditingController();
-  final List<String> _friendsInThisGroup = List.empty(growable: true);
-  late Stream<List<String>> _groupFriendsStream = Stream.empty(broadcast: true);
 
+  final List<_MemberEntry> _friendsInThisGroup = List.empty(growable: true);
+  late Stream<Map<String, GroupMember>> _groupMembersStream = const Stream.empty();
+
+  _MemberEntry? _selectedPayer;
   bool _splitEqually = true;
-  List<String> _selectedFriends = [];
+  final List<_MemberEntry> _selectedFriends = [];
   DateTime _selectedDate = DateTime.now();
   bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
-    _dateController.text = DateFormat('MMM dd, yyyy').format(_selectedDate);
-    _paidByController.text = 'You';
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      _selectedPayer = _MemberEntry(
+        user.uid,
+        GroupMember(displayName: user.displayName ?? 'You', isClaimed: true, photoUrl: user.photoURL),
+      );
+    }
+
+    if (widget.expense != null) {
+      final exp = widget.expense!;
+      _descriptionController.text = exp.description;
+      _amountController.text = exp.amount.toStringAsFixed(2);
+      _selectedDate = exp.date;
+      _dateController.text = DateFormat('MMM dd, yyyy').format(_selectedDate);
+
+      _paidByController.text = (user != null && exp.paidById == user.uid) ? 'You' : exp.paidById;
+      _splitEqually = true;
+    } else {
+      _dateController.text = DateFormat('MMM dd, yyyy').format(_selectedDate);
+      _paidByController.text = 'You';
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final groupService = Provider.of<GroupService>(context, listen: false);
+    _groupMembersStream = groupService.getGroupMembersByGroupId(widget.groupId).asBroadcastStream();
+
+    _groupMembersStream.listen((membersMap) {
+      if (mounted) {
+        setState(() {
+          _friendsInThisGroup.clear();
+          membersMap.forEach((id, m) {
+            _friendsInThisGroup.add(_MemberEntry(id, m));
+          });
+
+          if (widget.expense != null && _selectedFriends.isEmpty) {
+            final exp = widget.expense!;
+            for (final entry in _friendsInThisGroup) {
+              if (exp.splits.containsKey(entry.id)) {
+                _selectedFriends.add(entry);
+              }
+            }
+          } else if (!_splitEqually && _selectedFriends.isEmpty) {
+            _selectedFriends.addAll(_friendsInThisGroup);
+          }
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _descriptionController.dispose();
+    _amountController.dispose();
+    _dateController.dispose();
+    _paidByController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final groupService = Provider.of<GroupService>(context);
-    setState(() {
-      _groupFriendsStream = groupService.getGroupMembersByGroupName(widget.groupName);
-      _groupFriendsStream.listen((friends) {
-        _friendsInThisGroup.addAll(friends);
-      });
-    });
+    final isEditing = widget.expense != null;
+    final currentUser = FirebaseAuth.instance.currentUser;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add expense'),
+        title: Text(isEditing ? 'Edit Expense' : 'Add Expense'),
         actions: [
           _isSubmitting
               ? const Padding(
-            padding: EdgeInsets.all(16.0),
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          )
+                  padding: EdgeInsets.all(16.0),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                  ),
+                )
               : IconButton(
-            icon: const Icon(Icons.check),
-            onPressed: _createExpense,
-          ),
+                  icon: const Icon(Icons.check_rounded, color: AppColors.primary, size: 28),
+                  onPressed: _saveExpense,
+                ),
         ],
       ),
       body: Form(
         key: _formKey,
         child: ListView(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.all(20.0),
           children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16.0),
-              child: Text(
-                'With you and ${widget.groupName}',
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+            // Group Target Badge Header
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.primaryLight,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.group_outlined, color: AppColors.primary),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Group: ${widget.groupName}',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Prominent Amount Input Card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20.0),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Enter Amount',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        const Text(
+                          '₹ ',
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        IntrinsicWidth(
+                          child: TextFormField(
+                            controller: _amountController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 36,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                            decoration: const InputDecoration(
+                              hintText: '0.00',
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                            validator: (value) {
+                              if (value == null || value.trim().isEmpty) {
+                                return 'Required';
+                              }
+                              if (double.tryParse(value.trim()) == null) {
+                                return 'Invalid number';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
+            const SizedBox(height: 16),
+
+            // Description Input
             TextFormField(
               controller: _descriptionController,
               decoration: const InputDecoration(
                 labelText: 'Description',
-                border: OutlineInputBorder(),
-                hintText: 'What was this for?',
+                hintText: 'What was this expense for?',
+                prefixIcon: Icon(Icons.description_outlined),
               ),
               validator: (value) {
-                if (value == null || value.isEmpty) {
+                if (value == null || value.trim().isEmpty) {
                   return 'Please enter a description';
                 }
                 return null;
               },
             ),
             const SizedBox(height: 16),
-            TextFormField(
-              controller: _amountController,
-              decoration: const InputDecoration(
-                labelText: 'Amount',
-                border: OutlineInputBorder(),
-                hintText: '0.00',
-                prefixText: '\$ ',
-              ),
-              keyboardType: TextInputType.numberWithOptions(decimal: true),
-              validator: (value) {
-                if (value == null || value.isEmpty) {
-                  return 'Please enter an amount';
-                }
-                if (double.tryParse(value) == null) {
-                  return 'Please enter a valid number';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
+
+            // Date Picker Field
             TextFormField(
               controller: _dateController,
               decoration: const InputDecoration(
                 labelText: 'Date',
-                border: OutlineInputBorder(),
-                suffixIcon: Icon(Icons.calendar_today),
+                prefixIcon: Icon(Icons.calendar_today_outlined),
+                suffixIcon: Icon(Icons.arrow_drop_down_rounded),
               ),
               readOnly: true,
               onTap: () => _selectDate(context),
             ),
             const SizedBox(height: 16),
-            StreamBuilder<List<String>>(
-              // stream: friendService.getUserFriends(),
-              stream: _groupFriendsStream,
+
+            // Paid By Field Picker
+            StreamBuilder<Map<String, GroupMember>>(
+              stream: _groupMembersStream,
               builder: (context, snapshot) {
-                final friends = snapshot.data ?? [];
+                final membersMap = snapshot.data ?? {};
+                final entries = membersMap.entries.map((e) => _MemberEntry(e.key, e.value)).toList();
+
                 return TextFormField(
                   controller: _paidByController,
                   decoration: const InputDecoration(
                     labelText: 'Paid by',
-                    border: OutlineInputBorder(),
-                    suffixIcon: Icon(Icons.arrow_drop_down),
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                    suffixIcon: Icon(Icons.arrow_drop_down_rounded),
                   ),
                   readOnly: true,
                   onTap: () async {
-                    final selected = await showModalBottomSheet<String>(
+                    final selected = await showModalBottomSheet<_MemberEntry>(
                       context: context,
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                      ),
                       builder: (context) {
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Padding(
-                              padding: EdgeInsets.all(16.0),
-                              child: Text(
-                                'Who paid?',
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Who Paid?',
                                 style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.bold,
+                                  color: AppColors.textPrimary,
                                 ),
                               ),
-                            ),
-                            ListTile(
-                              title: const Text('You'),
-                              onTap: () => Navigator.pop(context, 'You'),
-                            ),
-                            ...friends.map((friend) {
-                              return ListTile(
-                                title: Text(friend),
-                                onTap: () => Navigator.pop(context, friend),
-                              );
-                            }),
-                          ],
+                              const SizedBox(height: 12),
+                              ...entries.map((entry) {
+                                final isYou = currentUser != null && entry.id == currentUser.uid;
+                                final name = isYou ? '${entry.member.displayName} (You)' : entry.member.displayName;
+                                return ListTile(
+                                  leading: AvatarCircle(name: entry.member.displayName, radius: 18),
+                                  title: Text(name),
+                                  onTap: () => Navigator.pop(context, entry),
+                                );
+                              }),
+                            ],
+                          ),
                         );
                       },
                     );
                     if (selected != null) {
                       setState(() {
-                        _paidByController.text = selected;
+                        _selectedPayer = selected;
+                        final isYou = currentUser != null && selected.id == currentUser.uid;
+                        _paidByController.text = isYou ? 'You' : selected.member.displayName;
                       });
                     }
                   },
@@ -189,66 +329,107 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               },
             ),
             const SizedBox(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Split equally',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+
+            // Split Equally Switch
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: SwitchListTile(
+                  title: const Text(
+                    'Split equally',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
-                ),
-                Switch(
+                  subtitle: const Text(
+                    'Divide cost evenly among group members',
+                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                  activeColor: AppColors.primary,
                   value: _splitEqually,
                   onChanged: (value) {
                     setState(() {
                       _splitEqually = value;
                       if (value) {
                         _selectedFriends.clear();
+                      } else {
+                        _selectedFriends.clear();
+                        _selectedFriends.addAll(_friendsInThisGroup);
                       }
                     });
                   },
                 ),
-              ],
+              ),
             ),
+
+            // Selective Friends list if Split Equally is turned off
             if (!_splitEqually)
-              StreamBuilder<List<String>>(
-                stream: _groupFriendsStream,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const LinearProgressIndicator();
-                  }
-
-                  final friends = snapshot.data ?? [];
-
-                  return Column(
+              Card(
+                margin: const EdgeInsets.only(top: 16),
+                child: Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SizedBox(height: 16),
                       const Text(
-                        'Select friends to split with:',
-                        style: TextStyle(fontSize: 14),
+                        'Select members to split with:',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
-                      ...friends.map((friend) {
-                        return CheckboxListTile(
-                          title: Text(friend),
-                          value: _selectedFriends.contains(friend),
-                          onChanged: (bool? value) {
-                            setState(() {
-                              if (value == true) {
-                                _selectedFriends.add(friend);
-                              } else {
-                                _selectedFriends.remove(friend);
-                              }
-                            });
-                          },
-                        );
-                      }),
+                      const SizedBox(height: 8),
+                      if (_friendsInThisGroup.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 16.0),
+                          child: Center(
+                            child: CircularProgressIndicator(color: AppColors.primary),
+                          ),
+                        )
+                      else
+                        ..._friendsInThisGroup.map((entry) {
+                          final isSelected = _selectedFriends.any((m) => m.id == entry.id);
+                          final isYou = currentUser != null && entry.id == currentUser.uid;
+                          final displayName = isYou ? '${entry.member.displayName} (You)' : entry.member.displayName;
+
+                          return CheckboxListTile(
+                            activeColor: AppColors.primary,
+                            secondary: AvatarCircle(name: entry.member.displayName, radius: 16),
+                            title: Text(displayName),
+                            value: isSelected,
+                            onChanged: (bool? value) {
+                              setState(() {
+                                if (value == true) {
+                                  if (!_selectedFriends.any((m) => m.id == entry.id)) {
+                                    _selectedFriends.add(entry);
+                                  }
+                                } else {
+                                  _selectedFriends.removeWhere((m) => m.id == entry.id);
+                                }
+                              });
+                            },
+                          );
+                        }),
                     ],
-                  );
-                },
+                  ),
+                ),
               ),
+
+            const SizedBox(height: 32),
+
+            // Save Expense Button
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton.icon(
+                onPressed: _isSubmitting ? null : _saveExpense,
+                icon: const Icon(Icons.check_rounded),
+                label: Text(isEditing ? 'Update Expense' : 'Save Expense'),
+              ),
+            ),
           ],
         ),
       ),
@@ -270,37 +451,73 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     }
   }
 
-  Future<void> _createExpense() async {
+  Future<void> _saveExpense() async {
     if (!_formKey.currentState!.validate()) return;
+
+    if (!_splitEqually && _selectedFriends.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select at least one member to split with')),
+      );
+      return;
+    }
 
     setState(() => _isSubmitting = true);
 
-    print(_friendsInThisGroup.toString() + "-----------------------");
-
     try {
       final expenseService = Provider.of<ExpenseService>(context, listen: false);
+      final currentUser = FirebaseAuth.instance.currentUser;
 
-      await expenseService.addExpense(
-        description: _descriptionController.text,
-        amount: double.parse(_amountController.text),
-        date: _selectedDate,
-        paidBy: _paidByController.text == "You" ? AuthService().currentUser!.displayName! : _paidByController.text,
-        splitEqually: _splitEqually,
-        selectedFriends: _splitEqually ? _friendsInThisGroup.toSet().toList() : _selectedFriends,
-        groupId: widget.groupId,
-        groupName: widget.groupName,
-      );
+      final payerId = _selectedPayer?.id ?? currentUser?.uid ?? 'payer';
+      final double totalAmount = double.parse(_amountController.text.trim());
 
-      Navigator.pop(context, true); // Return success
+      final List<_MemberEntry> participants = _splitEqually ? _friendsInThisGroup : _selectedFriends;
+      final double share = participants.isNotEmpty ? totalAmount / participants.length : totalAmount;
+
+      final Map<String, double> splitsMap = {
+        for (final entry in participants) entry.id: share
+      };
+
+      if (widget.expense != null) {
+        await expenseService.updateExpense(
+          expenseId: widget.expense!.id,
+          groupId: widget.groupId,
+          groupName: widget.groupName,
+          description: _descriptionController.text.trim(),
+          amount: totalAmount,
+          date: _selectedDate,
+          paidById: payerId,
+          splits: splitsMap,
+        );
+      } else {
+        await expenseService.addExpense(
+          groupId: widget.groupId,
+          groupName: widget.groupName,
+          description: _descriptionController.text.trim(),
+          amount: totalAmount,
+          date: _selectedDate,
+          paidById: payerId,
+          splits: splitsMap,
+        );
+      }
+
+      final bool shouldShowAd = await AdFrequencyManager.instance.recordTransactionAndShouldShowInterstitial();
+      if (shouldShowAd) {
+        AdManager.instance.showInterstitial();
+      }
+
+      if (mounted) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to add expense: ${e.toString()}')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save expense: ${e.toString()}')),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _isSubmitting = false);
       }
     }
   }
-
 }

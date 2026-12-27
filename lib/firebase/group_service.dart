@@ -1,52 +1,409 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:split_wise/firebase/activity_service.dart';
+import 'package:split_wise/models/activity.dart';
 import 'package:split_wise/models/group.dart';
+import 'package:split_wise/models/group_member.dart';
+import 'package:split_wise/utils/identity_helper.dart';
+import 'package:split_wise/utils/invite_code_helper.dart';
 
 class GroupService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  // Create a new group
+  /// Fetches an invite code document from Firestore (`invites/{code}`)
+  Future<DocumentSnapshot?> fetchInviteCodeDoc(String codeStr) async {
+    final cleanCode = codeStr.trim().toUpperCase();
+    if (cleanCode.length != 6) return null;
+
+    final docSnap = await _firestore.collection('invites').doc(cleanCode).get();
+    return docSnap.exists ? docSnap : null;
+  }
+
+  /// Claims a pending membership using a valid invite code document in a single WriteBatch
+  Future<void> claimPendingMemberWithCode(DocumentSnapshot inviteDocSnap) async {
+    final user = _auth.currentUser;
+    if (user == null) throw Exception('User not authenticated');
+
+    final data = inviteDocSnap.data() as Map<String, dynamic>;
+    final String code = data['code'] ?? inviteDocSnap.id;
+    final String groupId = data['groupId'] ?? '';
+    final String pendingMemberId = data['pendingMemberId'] ?? '';
+    final String pendingName = data['pendingName'] ?? 'Member';
+
+    final groupDoc = await _firestore.collection('groups').doc(groupId).get();
+    if (!groupDoc.exists) throw Exception('Group no longer exists');
+
+    final group = Group.fromMap(groupDoc.data()!, groupDoc.id);
+
+    // Guard: user already joined
+    if (group.memberIds.contains(user.uid) || group.members.containsKey(user.uid)) {
+      throw Exception('You have already joined this group');
+    }
+
+    final batch = _firestore.batch();
+
+    // 1. Update group.memberIds
+    final updatedMemberIds = List<String>.from(group.memberIds);
+    updatedMemberIds.remove(pendingMemberId);
+    if (!updatedMemberIds.contains(user.uid)) {
+      updatedMemberIds.add(user.uid);
+    }
+
+    // 2. Remove token from group.pendingTokens
+    final updatedPendingTokens = List<String>.from(group.pendingTokens);
+    final claimedMember = group.members[pendingMemberId];
+    if (claimedMember?.inviteToken != null) {
+      updatedPendingTokens.remove(claimedMember!.inviteToken);
+    }
+
+    // 3. Update group.members map (preserve custom displayName & store linkedAccountName)
+    final updatedMembers = Map<String, GroupMember>.from(group.members);
+    final existingMember = updatedMembers.remove(pendingMemberId);
+    final customName = (existingMember != null && existingMember.displayName.isNotEmpty)
+        ? existingMember.displayName
+        : (user.displayName ?? pendingName);
+
+    updatedMembers[user.uid] = GroupMember(
+      displayName: customName,
+      isClaimed: true,
+      photoUrl: user.photoURL,
+      linkedAccountName: user.displayName,
+    );
+
+    batch.update(_firestore.collection('groups').doc(group.id), {
+      'memberIds': updatedMemberIds,
+      'pendingTokens': updatedPendingTokens,
+      'members': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
+    });
+
+    // 4. Update expenses replacing pendingMemberId -> user.uid
+    final expensesQuery = await _firestore
+        .collection('expenses')
+        .where('groupId', isEqualTo: group.id)
+        .get();
+
+    for (final expDoc in expensesQuery.docs) {
+      final expData = expDoc.data();
+      final String paidById = expData['paidById'] ?? '';
+      final Map<String, dynamic> rawSplits = Map<String, dynamic>.from(expData['splits'] ?? {});
+
+      bool expNeedsUpdate = false;
+      String newPaidById = paidById;
+      final Map<String, dynamic> newSplits = {};
+
+      if (paidById == pendingMemberId) {
+        newPaidById = user.uid;
+        expNeedsUpdate = true;
+      }
+
+      rawSplits.forEach((mId, share) {
+        if (mId == pendingMemberId) {
+          newSplits[user.uid] = share;
+          expNeedsUpdate = true;
+        } else {
+          newSplits[mId] = share;
+        }
+      });
+
+      if (expNeedsUpdate) {
+        batch.update(expDoc.reference, {
+          'paidById': newPaidById,
+          'splits': newSplits,
+        });
+      }
+    }
+
+    // 5. Delete invites/{code} document so code cannot be reused
+    batch.delete(_firestore.collection('invites').doc(code));
+
+    await batch.commit();
+
+    await ActivityService().logActivity(
+      title: 'Member Joined',
+      description: '${user.displayName ?? "User"} joined group "${group.name}" using invite code',
+      type: ActivityType.groupUpdate,
+      groupId: group.id,
+      groupName: group.name,
+      actorId: user.uid,
+      actorName: user.displayName,
+    );
+  }
+
+  /// Helper to resolve a member by email or phone against the `users` collection,
+  /// attaching their real `uid` if registered, or generating a `pending_<uuid>` if unclaimed.
+  Future<MapEntry<String, GroupMember>> resolveOrBuildMember({
+    required String displayName,
+    String? email,
+    String? phone,
+  }) async {
+    final eToken = IdentityHelper.emailToken(email);
+    final pToken = IdentityHelper.phoneToken(phone);
+    final token = eToken ?? pToken;
+
+    if (token != null) {
+      final query = await _firestore
+          .collection('users')
+          .where('lookupTokens', arrayContains: token)
+          .get();
+
+      if (query.docs.isNotEmpty) {
+        final userDoc = query.docs.first;
+        final userData = userDoc.data();
+        return MapEntry(
+          userDoc.id,
+          GroupMember(
+            displayName: userData['displayName'] ?? userData['name'] ?? displayName,
+            isClaimed: true,
+            photoUrl: userData['photoUrl'] as String?,
+            linkedAccountName: userData['displayName'] as String?,
+          ),
+        );
+      }
+    }
+
+    final pendingId = IdentityHelper.newPendingId();
+    return MapEntry(
+      pendingId,
+      GroupMember(
+        displayName: displayName,
+        isClaimed: false,
+        inviteToken: token,
+      ),
+    );
+  }
+
+  /// Create a new group with immutable member IDs, token auto-discovery, and WriteBatch invite codes
   Future<String> createGroup({
     required String name,
     required GroupType type,
+    Map<String, GroupMember>? initialMembersMap,
   }) async {
     final user = _auth.currentUser;
     if (user == null) throw Exception('User not authenticated');
 
-    final docRef = await _firestore.collection('groups').add({
-      'name': name,
-      'type': groupTypeToString(type), // Convert enum to string
-      'createdBy': user.uid,
-      'members': [user.displayName!],
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    final creatorEntry = MapEntry(
+      user.uid,
+      GroupMember(
+        displayName: user.displayName ?? 'You',
+        isClaimed: true,
+        photoUrl: user.photoURL,
+        linkedAccountName: user.displayName,
+      ),
+    );
 
-    return docRef.id;
+    final finalMembersMap = <String, GroupMember>{creatorEntry.key: creatorEntry.value};
+    if (initialMembersMap != null) {
+      finalMembersMap.addAll(initialMembersMap);
+    }
+
+    final groupDocRef = _firestore.collection('groups').doc();
+    final batch = _firestore.batch();
+    final pendingTokens = <String>[];
+    final updatedMembersMap = <String, GroupMember>{};
+
+    for (final entry in finalMembersMap.entries) {
+      final memberId = entry.key;
+      var member = entry.value;
+
+      if (!member.isClaimed) {
+        final code = InviteCodeHelper.generateInviteCode();
+        member = member.copyWith(inviteCode: code);
+
+        if (member.inviteToken != null) {
+          pendingTokens.add(member.inviteToken!);
+        }
+
+        // Write invites/{code} document in the same WriteBatch
+        batch.set(_firestore.collection('invites').doc(code), {
+          'code': code,
+          'groupId': groupDocRef.id,
+          'pendingMemberId': memberId,
+          'groupName': name,
+          'pendingName': member.displayName,
+          'createdById': user.uid,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      updatedMembersMap[memberId] = member;
+    }
+
+    final memberIds = updatedMembersMap.keys.toList();
+
+    final newGroup = Group(
+      id: groupDocRef.id,
+      name: name,
+      type: type,
+      createdById: user.uid,
+      createdAt: DateTime.now(),
+      memberIds: memberIds,
+      pendingTokens: pendingTokens,
+      members: updatedMembersMap,
+    );
+
+    // Save group document in the same WriteBatch
+    batch.set(groupDocRef, newGroup.toMap());
+
+    await batch.commit();
+
+    await ActivityService().logActivity(
+      title: 'Group Created',
+      description: '${user.displayName ?? "User"} created group "$name"',
+      type: ActivityType.groupCreate,
+      groupId: groupDocRef.id,
+      groupName: name,
+      actorId: user.uid,
+      actorName: user.displayName,
+    );
+
+    return groupDocRef.id;
   }
 
+  /// Update ONLY metadata fields (name, type) on a group
+  Future<void> updateGroupMetadata({
+    required String groupId,
+    required String name,
+    required GroupType type,
+  }) async {
+    final user = _auth.currentUser;
+    await _firestore.collection('groups').doc(groupId).update({
+      'name': name,
+      'type': type.toString().split('.').last,
+    });
+
+    await ActivityService().logActivity(
+      title: 'Group Updated',
+      description: '${user?.displayName ?? "User"} updated settings for group "$name"',
+      type: ActivityType.groupUpdate,
+      groupId: groupId,
+      groupName: name,
+      actorId: user?.uid ?? 'user',
+      actorName: user?.displayName,
+    );
+  }
+
+  /// Full group update (used for membership changes & generating/deleting invite codes in WriteBatch)
   Future<void> updateGroup({
     required String groupId,
     required String name,
     required GroupType type,
-    required List<String> members,
+    required Map<String, GroupMember> membersMap,
   }) async {
-    await FirebaseFirestore.instance.collection('groups').doc(groupId).update({
+    final user = _auth.currentUser;
+    if (user == null) throw Exception('User not authenticated');
+
+    final groupDoc = await _firestore.collection('groups').doc(groupId).get();
+    if (!groupDoc.exists) throw Exception('Group does not exist');
+
+    final existingGroup = Group.fromMap(groupDoc.data()!, groupDoc.id);
+
+    final batch = _firestore.batch();
+    final updatedMembersMap = <String, GroupMember>{};
+    final pendingTokens = <String>[];
+
+    // 1. Process updated members Map (generate invites/{code} in WriteBatch for new/existing unclaimed members)
+    for (final entry in membersMap.entries) {
+      final memberId = entry.key;
+      var member = entry.value;
+
+      if (!member.isClaimed) {
+        String code = member.inviteCode ?? '';
+        if (code.isEmpty) {
+          code = InviteCodeHelper.generateInviteCode();
+          member = member.copyWith(inviteCode: code);
+        }
+
+        if (member.inviteToken != null) {
+          pendingTokens.add(member.inviteToken!);
+        }
+
+        // Set/update invites/{code} doc in WriteBatch
+        batch.set(_firestore.collection('invites').doc(code), {
+          'code': code,
+          'groupId': groupId,
+          'pendingMemberId': memberId,
+          'groupName': name,
+          'pendingName': member.displayName,
+          'createdById': user.uid,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      updatedMembersMap[memberId] = member;
+    }
+
+    // 2. Process removed unclaimed members (delete their invites/{code} doc in WriteBatch)
+    existingGroup.members.forEach((mId, oldMember) {
+      if (!oldMember.isClaimed && oldMember.inviteCode != null && !updatedMembersMap.containsKey(mId)) {
+        batch.delete(_firestore.collection('invites').doc(oldMember.inviteCode!));
+      }
+    });
+
+    final memberIds = updatedMembersMap.keys.toList();
+
+    // 3. Update group document in WriteBatch
+    batch.update(_firestore.collection('groups').doc(groupId), {
       'name': name,
       'type': type.toString().split('.').last,
-      'members': members,
+      'memberIds': memberIds,
+      'pendingTokens': pendingTokens,
+      'members': updatedMembersMap.map((key, val) => MapEntry(key, val.toMap())),
     });
+
+    await batch.commit();
+
+    await ActivityService().logActivity(
+      title: 'Group Updated',
+      description: '${user.displayName} updated settings for group "$name"',
+      type: ActivityType.groupUpdate,
+      groupId: groupId,
+      groupName: name,
+      actorId: user.uid,
+      actorName: user.displayName,
+    );
+  }
+
+  /// Remove a specific member from a group
+  Future<void> removeMemberFromGroup(String groupId, String memberId) async {
+    final groupDoc = await _firestore.collection('groups').doc(groupId).get();
+    if (!groupDoc.exists) return;
+
+    final group = Group.fromMap(groupDoc.data()!, groupDoc.id);
+    final updatedMembers = Map<String, GroupMember>.from(group.members);
+    final removedMember = updatedMembers.remove(memberId);
+
+    final updatedMemberIds = List<String>.from(group.memberIds);
+    updatedMemberIds.remove(memberId);
+
+    final updatedPendingTokens = List<String>.from(group.pendingTokens);
+    if (removedMember?.inviteToken != null) {
+      updatedPendingTokens.remove(removedMember!.inviteToken);
+    }
+
+    final batch = _firestore.batch();
+    batch.update(_firestore.collection('groups').doc(groupId), {
+      'memberIds': updatedMemberIds,
+      'pendingTokens': updatedPendingTokens,
+      'members': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
+    });
+
+    if (removedMember != null && !removedMember.isClaimed && removedMember.inviteCode != null) {
+      batch.delete(_firestore.collection('invites').doc(removedMember.inviteCode!));
+    }
+
+    await batch.commit();
   }
 
   Future<void> deleteGroup(String groupId) async {
-    // Delete group and related expenses
-    final batch = FirebaseFirestore.instance.batch();
+    final groupDoc = await _firestore.collection('groups').doc(groupId).get();
+    final groupName = groupDoc.data()?['name'] ?? 'Group';
 
-    // Delete group
-    batch.delete(FirebaseFirestore.instance.collection('groups').doc(groupId));
+    final batch = _firestore.batch();
+    batch.delete(_firestore.collection('groups').doc(groupId));
 
-    // Delete related expenses
-    final expenses = await FirebaseFirestore.instance
+    final expenses = await _firestore
         .collection('expenses')
         .where('groupId', isEqualTo: groupId)
         .get();
@@ -56,113 +413,113 @@ class GroupService {
     }
 
     await batch.commit();
+
+    final user = _auth.currentUser;
+    await ActivityService().logActivity(
+      title: 'Group Deleted',
+      description: '${user?.displayName ?? "User"} deleted group "$groupName"',
+      type: ActivityType.groupDelete,
+      groupId: groupId,
+      groupName: groupName,
+      actorId: user?.uid ?? 'user',
+      actorName: user?.displayName,
+    );
   }
 
   String groupTypeToString(GroupType type) {
     return type.toString().split('.').last;
   }
 
-  // Get all groups for current user
+  // Get all groups for current user by memberIds arrayContains user.uid
   Stream<List<Group>> getGroups() {
     final user = _auth.currentUser;
     if (user == null) throw Exception('User not authenticated');
 
     return _firestore
         .collection('groups')
-        .where('createdBy', isEqualTo: user.uid)
-        .orderBy('createdAt', descending: true)
+        .where('memberIds', arrayContains: user.uid)
         .snapshots()
         .map((snapshot) => snapshot.docs
         .map((doc) => Group.fromMap(doc.data(), doc.id))
         .toList());
   }
 
-  // Fetch groups for the current user
-  Stream<List<Map<String, dynamic>>> getUserGroups() {
-    final user = _auth.currentUser;
-    if (user == null) return const Stream.empty();
-
-    return _firestore
-        .collection('groups')
-        .where('members', arrayContains: user.uid)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-        .map((doc) => {
-      'id': doc.id,
-      'name': doc.data()['name'],
-      ...doc.data(),
-    })
-        .toList());
-  }
-
-  // Add user to group
-  Future<void> addUsersToGroup(String groupId, List<String> userIds) async {
+  // Add members to group
+  Future<void> addMembersToGroup(String groupId, Map<String, GroupMember> newMembersMap) async {
     final user = _auth.currentUser;
     if (user == null) throw Exception('User not authenticated');
 
-    // Verify the current user has permission to add to this group
     final groupDoc = await _firestore.collection('groups').doc(groupId).get();
     if (!groupDoc.exists) throw Exception('Group does not exist');
 
-    if ((groupDoc.data()?['createdBy'] as String) != user.uid) {
-      throw Exception('You are not a member of this group');
-    }
+    final group = Group.fromMap(groupDoc.data()!, groupDoc.id);
+    final updatedMembersMap = Map<String, GroupMember>.from(group.members);
+    updatedMembersMap.addAll(newMembersMap);
 
-    await _firestore.collection('groups').doc(groupId).update({
-      'members': FieldValue.arrayUnion(userIds),
-    });
+    await updateGroup(
+      groupId: groupId,
+      name: group.name,
+      type: group.type,
+      membersMap: updatedMembersMap,
+    );
   }
 
-  Future<String> getGroupShareCode(String groupId) async {
-    final doc = await _firestore.collection('groups').doc(groupId).get();
-    return doc.data()?['shareCode'] ?? groupId; // Fallback to groupId if no shareCode
+  // Get stream of group details by groupId
+  Stream<Group?> getGroupStream(String groupId) {
+    return _firestore
+        .collection('groups')
+        .doc(groupId)
+        .snapshots()
+        .map((doc) => doc.exists ? Group.fromMap(doc.data()!, doc.id) : null);
   }
 
-  // Get stream of members for a specific group by groupName
-  Stream<List<String>> getGroupMembersByGroupName(String groupName) {
+  // Get stream of members for a specific group by groupName or groupId
+  Stream<Map<String, GroupMember>> getGroupMembersByGroupId(String groupId) {
+    return _firestore
+        .collection('groups')
+        .doc(groupId)
+        .snapshots()
+        .map((doc) => doc.exists ? Group.fromMap(doc.data()!, doc.id).members : {});
+  }
+
+  Stream<List<GroupMember>> getGroupMembersByGroupName(String groupName) {
     return _firestore
         .collection('groups')
         .where('name', isEqualTo: groupName)
         .snapshots()
         .map((snapshot) => snapshot.docs
         .map((doc) => Group.fromMap(doc.data(), doc.id))
-        .expand((group) => group.members)
+        .expand((group) => group.membersList)
         .toList());
   }
 
   // Get all members from all groups of current user (as friends)
-  Future<List<String>> getAllMembersFromAllGroupsAsFriends() async {
+  Future<Map<String, GroupMember>> getAllMembersFromAllGroupsAsFriends() async {
     try {
       final currentUser = _auth.currentUser;
-      if (currentUser == null) return [];
+      if (currentUser == null) return {};
 
       final String currentUserId = currentUser.uid;
-      final List<String> friends = [];
+      final Map<String, GroupMember> friends = {};
 
-      // 1. Get all groups where current user is a member
-      // todo: check the logic for point 1
       final groupsQuery = await _firestore
           .collection('groups')
-          .where('createdBy', isEqualTo: currentUserId)
+          .where('memberIds', arrayContains: currentUserId)
           .get();
 
-      // 2. For each group, get all members
       for (final groupDoc in groupsQuery.docs) {
-        final groupData = groupDoc.data();
-        final List<dynamic> members = groupData['members'] ?? [];
-
-        // 3. Add each member to friends list (if not current user and not already added)
-        for (final memberId in members) {
-          if (memberId != currentUserId && !friends.contains(memberId)) {
-            friends.add(memberId as String);
+        final group = Group.fromMap(groupDoc.data(), groupDoc.id);
+        group.members.forEach((id, member) {
+          if (id != currentUserId) {
+            friends[id] = member;
           }
-        }
+        });
       }
 
       return friends;
     } catch (e) {
-      print('Error getting friends from groups: $e');
-      return [];
+      debugPrint('Error getting friends from groups: $e');
+      return {};
     }
   }
 }

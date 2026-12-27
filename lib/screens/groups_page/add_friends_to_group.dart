@@ -1,17 +1,28 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:split_wise/auth_services.dart';
 import 'package:split_wise/firebase/group_service.dart';
-import 'package:split_wise/screens/groups_page/groups_page.dart';
+import 'package:split_wise/models/group_member.dart';
+import 'package:split_wise/theme/app_theme.dart';
+import 'package:split_wise/theme/custom_widgets.dart';
+
+class _FriendItem {
+  final String id;
+  final GroupMember member;
+  _FriendItem(this.id, this.member);
+}
 
 class AddFriendsToGroupScreen extends StatefulWidget {
   final String groupId;
   final List<String>? friends;
+  final Map<String, GroupMember>? initialMembersMap;
+  final bool isDraftMode;
 
   const AddFriendsToGroupScreen({
     super.key,
     required this.groupId,
     this.friends,
+    this.initialMembersMap,
+    this.isDraftMode = false,
   });
 
   @override
@@ -21,202 +32,241 @@ class AddFriendsToGroupScreen extends StatefulWidget {
 
 class _AddFriendsToGroupScreenState extends State<AddFriendsToGroupScreen> {
   final TextEditingController _searchController = TextEditingController();
-  final List<String> _selectedFriends = [];
-  List<String> _allFriends = [];
-  List<String> _filteredFriends = [];
-  String _currentUserName = '';
+  final Map<String, GroupMember> _selectedFriendsMap = {};
+  final List<_FriendItem> _allFriends = [];
+  List<_FriendItem> _filteredFriends = [];
+  String _currentUserId = '';
+  bool _isSaving = false;
 
   final GroupService _groupService = GroupService();
 
   @override
   void initState() {
     super.initState();
-    _currentUserName = FirebaseAuth.instance.currentUser?.displayName ?? '';
-    _selectedFriends.add(_currentUserName); // Add current user by default
+    final user = FirebaseAuth.instance.currentUser;
+    _currentUserId = user?.uid ?? '';
+
+    if (widget.initialMembersMap != null && widget.initialMembersMap!.isNotEmpty) {
+      _selectedFriendsMap.addAll(widget.initialMembersMap!);
+    } else if (user != null) {
+      _selectedFriendsMap[user.uid] = GroupMember(
+        displayName: user.displayName ?? 'You',
+        isClaimed: true,
+        photoUrl: user.photoURL,
+        linkedAccountName: user.displayName,
+      );
+    }
     _loadFriends();
   }
 
   Future<void> _loadFriends() async {
     try {
-      final friends = await _groupService.getAllMembersFromAllGroupsAsFriends();
+      final friendsMap = await _groupService.getAllMembersFromAllGroupsAsFriends();
       setState(() {
-        _allFriends = friends;
+        _allFriends.clear();
+        friendsMap.forEach((id, member) {
+          _allFriends.add(_FriendItem(id, member));
+        });
         _filteredFriends = _allFriends;
       });
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to load friends: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to load friends: $e')),
+        );
+      }
     }
   }
 
   Future<void> _saveFriendsToGroup() async {
-    try {
-      // Remove current user from the list to add (since they're already in the group)
-      // final friendsToAdd =
+    if (widget.isDraftMode) {
+      Navigator.pop(context, _selectedFriendsMap);
+      return;
+    }
 
-      if (_selectedFriends.isNotEmpty) {
-        await _groupService.addUsersToGroup(widget.groupId, _selectedFriends);
+    setState(() => _isSaving = true);
+    try {
+      if (_selectedFriendsMap.isNotEmpty) {
+        await _groupService.addMembersToGroup(widget.groupId, _selectedFriendsMap);
       }
 
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => GroupsPage()),
-      );
+      if (mounted) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to add friends: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to add friends: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
   }
 
   void _searchFriends(String query) {
     setState(() {
-      _filteredFriends = _allFriends.where((friend) {
-        return friend.toLowerCase().contains(query.toLowerCase());
+      _filteredFriends = _allFriends.where((item) {
+        return item.member.displayName.toLowerCase().contains(query.toLowerCase());
       }).toList();
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final selectedEntries = _selectedFriendsMap.entries.toList();
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add Friends'),
+        title: const Text('Add Friends to Group'),
         actions: [
-          TextButton(
-            onPressed: _saveFriendsToGroup,
-            child: const Text(
-              'Done',
-              style: TextStyle(color: Colors.black, fontSize: 16),
-            ),
-          ),
+          _isSaving
+              ? const Padding(
+                  padding: EdgeInsets.all(16.0),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                  ),
+                )
+              : TextButton(
+                  onPressed: _saveFriendsToGroup,
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
         ],
       ),
       body: Column(
         children: [
           // Search Bar
           Padding(
-            padding: const EdgeInsets.all(12.0),
+            padding: const EdgeInsets.all(16.0),
             child: TextField(
               controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Search friends...',
-                prefixIcon: const Icon(Icons.search),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
+              decoration: const InputDecoration(
+                hintText: 'Search friends or enter new name...',
+                prefixIcon: Icon(Icons.search_rounded),
+                contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               ),
               onChanged: _searchFriends,
             ),
           ),
 
-          // Selected Friends Horizontal List
-          SizedBox(
-            height: 80,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              itemCount: _selectedFriends.length,
-              itemBuilder: (context, index) {
-                final friendName = _selectedFriends[index];
-                final isCurrentUser = friendName == _currentUserName;
-                final displayName = isCurrentUser
-                    ? AuthService().currentUser?.displayName ?? 'You'
-                    : friendName; // In a real app, you'd fetch the user's name
+          // Selected Friends Horizontal Avatar Row
+          if (selectedEntries.isNotEmpty)
+            Container(
+              height: 90,
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                itemCount: selectedEntries.length,
+                itemBuilder: (context, index) {
+                  final entry = selectedEntries[index];
+                  final isCurrentUser = entry.key == _currentUserId;
 
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                  child: Column(
-                    children: [
-                      CircleAvatar(
-                        radius: 24,
-                        child: Text(displayName[0].toUpperCase()),
-                      ),
-                      const SizedBox(height: 4),
-                      SizedBox(
-                        width: 60,
-                        child: Text(
-                          displayName,
-                          style: Theme.of(context).textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                    child: Column(
+                      children: [
+                        Stack(
+                          children: [
+                            AvatarCircle(name: entry.value.displayName, radius: 24),
+                            if (!isCurrentUser)
+                              Positioned(
+                                right: 0,
+                                top: 0,
+                                child: GestureDetector(
+                                  onTap: () {
+                                    setState(() {
+                                      _selectedFriendsMap.remove(entry.key);
+                                    });
+                                  },
+                                  child: Container(
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.negative,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    padding: const EdgeInsets.all(2),
+                                    child: const Icon(Icons.close, size: 12, color: Colors.white),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          width: 64,
+                          child: Text(
+                            isCurrentUser ? '${entry.value.displayName} (You)' : entry.value.displayName,
+                            style: const TextStyle(fontSize: 12, color: AppColors.textPrimary),
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
+          const Divider(height: 1),
 
           // Friends List
           Expanded(
-            child: _searchController.text.isEmpty
-                ? ListView.builder(
-              itemCount: _filteredFriends.length,
-              itemBuilder: (context, index) {
-                final friend = _filteredFriends[index];
-                final isSelected = _selectedFriends.contains(friend);
-
-                return ListTile(
-                  leading: CircleAvatar(
-                    child: Text(friend[0]),
-                  ),
-                  title: Text(friend),
-                  trailing: isSelected
-                      ? const Icon(Icons.check, color: Colors.green)
-                      : null,
-                  onTap: () {
-                    setState(() {
-                      if (isSelected) {
-                        _selectedFriends.remove(friend);
-                      } else {
-                        _selectedFriends.add(friend);
-                      }
-                    });
-                  },
-                );
-              },
-            )
-                : _filteredFriends.isEmpty
+            child: _filteredFriends.isEmpty && _searchController.text.isNotEmpty
                 ? ListTile(
-              leading: const Icon(Icons.person_add),
-              title: Text('Add "${_searchController.text}" to this group'),
-              onTap: () {
-                // Add the searched text as a new friend
-                setState(() {
-                  _selectedFriends.add(_searchController.text);
-                  _searchController.clear();
-                  _searchFriends('');
-                });
-              },
-            )
-                : ListView.builder(
-              itemCount: _filteredFriends.length,
-              itemBuilder: (context, index) {
-                final friend = _filteredFriends[index];
-                final isSelected = _selectedFriends.contains(friend);
-
-                return ListTile(
-                  leading: CircleAvatar(
-                    child: Text(friend[0]),
-                  ),
-                  title: Text(friend),
-                  trailing: isSelected
-                      ? const Icon(Icons.check, color: Colors.green)
-                      : null,
-                  onTap: () {
-                    setState(() {
-                      if (isSelected) {
-                        _selectedFriends.remove(friend);
-                      } else {
-                        _selectedFriends.add(friend);
+                    leading: const Icon(Icons.person_add_rounded, color: AppColors.primary),
+                    title: Text('Add "${_searchController.text}" to this group'),
+                    onTap: () async {
+                      final newName = _searchController.text.trim();
+                      if (newName.isNotEmpty) {
+                        final entry = await _groupService.resolveOrBuildMember(displayName: newName);
+                        setState(() {
+                          _selectedFriendsMap[entry.key] = entry.value;
+                          _searchController.clear();
+                          _searchFriends('');
+                        });
                       }
-                    });
-                  },
-                );
-              },
-            ),
+                    },
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(8),
+                    itemCount: _filteredFriends.length,
+                    separatorBuilder: (context, index) => const Divider(height: 1, indent: 64),
+                    itemBuilder: (context, index) {
+                      final friendItem = _filteredFriends[index];
+                      final isSelected = _selectedFriendsMap.containsKey(friendItem.id);
+
+                      return ListTile(
+                        leading: AvatarCircle(name: friendItem.member.displayName, radius: 20),
+                        title: Text(
+                          friendItem.member.displayName,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                        ),
+                        trailing: isSelected
+                            ? const Icon(Icons.check_circle_rounded, color: AppColors.primary, size: 24)
+                            : const Icon(Icons.add_circle_outline_rounded, color: AppColors.textMuted, size: 24),
+                        onTap: () {
+                          setState(() {
+                            if (isSelected) {
+                              _selectedFriendsMap.remove(friendItem.id);
+                            } else {
+                              _selectedFriendsMap[friendItem.id] = friendItem.member;
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
           ),
         ],
       ),

@@ -5,26 +5,25 @@ import 'package:split_wise/models/edge.dart';
 import 'package:split_wise/models/expense.dart';
 
 class BalanceCalculator {
-
   static Map<String, double> calculateNetBalances(List<Expense> expenses) {
     Map<String, double> balances = <String, double>{};
 
     for (final expense in expenses) {
-      double share = expense.amount / expense.selectedFriends.length;
-      String payer = expense.paidBy;
+      if (expense.splits.isEmpty) continue;
 
+      final String payer = expense.paidById;
       balances[payer] = (balances[payer] ?? 0) + expense.amount;
-      
-      for (var person in expense.selectedFriends) {
-        balances[person] = (balances[person] ?? 0) - share;
-      }
+
+      expense.splits.forEach((memberId, owedAmount) {
+        balances[memberId] = (balances[memberId] ?? 0) - owedAmount;
+      });
     }
+
     balances = balances.map((k, v) => MapEntry(k, -v));
     return balances;
   }
 
   static List<Edge> calculateSettlements(Map<String, double> balances) {
-
     List<Edge> settlements = [];
 
     final creditors = PriorityQueue<MapEntry<String, double>>((a, b) => a.value.compareTo(b.value));
@@ -41,7 +40,6 @@ class BalanceCalculator {
     }
 
     while (debtors.isNotEmpty && creditors.isNotEmpty) {
-
       MapEntry<String, double> debtor = debtors.removeFirst();
       MapEntry<String, double> creditor = creditors.removeFirst();
 
@@ -49,7 +47,7 @@ class BalanceCalculator {
       double credit = -creditor.value;
 
       double settledAmt = min(debit, credit);
-      
+
       settlements.add(Edge(from: debtor.key, to: creditor.key, amount: settledAmt));
 
       double newDebtorBal = debit - settledAmt;
@@ -62,11 +60,8 @@ class BalanceCalculator {
       if (newCreditorBal > 1e-6) {
         creditors.add(MapEntry(creditor.key, -newCreditorBal));
       }
-
     }
 
     return settlements;
-
   }
-
 }
