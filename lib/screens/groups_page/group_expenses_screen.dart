@@ -80,6 +80,7 @@ class _GroupExpensesScreenState extends State<GroupExpensesScreen> {
                   builder: (context) => AddExpenseScreen(
                     groupId: liveGroup.id,
                     groupName: liveGroup.name,
+                    groupTxCount: liveGroup.txCount,
                   ),
                 ),
               );

@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:split_wise/firebase/activity_service.dart';
+import 'package:split_wise/firebase/group_service.dart';
 import 'package:split_wise/models/activity.dart';
+import 'package:split_wise/models/group.dart';
 import 'package:split_wise/services/ad_unit_ids.dart';
 import 'package:split_wise/services/app_config_service.dart';
 import 'package:split_wise/theme/app_theme.dart';
@@ -16,60 +18,93 @@ class ActivitiesPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activityService = Provider.of<ActivityService>(context, listen: false);
+    final groupService = Provider.of<GroupService>(context, listen: false);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Recent Activity'),
         automaticallyImplyLeading: false,
       ),
-      body: StreamBuilder<List<ActivityLog>>(
-        stream: activityService.getActivities(),
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Center(
-              child: Text(
-                'Error loading activities: ${snapshot.error}',
-                style: const TextStyle(color: AppColors.negative),
-              ),
-            );
-          }
-
-          if (snapshot.connectionState == ConnectionState.waiting) {
+      body: StreamBuilder<List<Group>>(
+        stream: groupService.getGroups(),
+        builder: (context, groupSnapshot) {
+          if (groupSnapshot.connectionState == ConnectionState.waiting) {
             return const Center(
               child: CircularProgressIndicator(color: AppColors.primary),
             );
           }
 
-          final activities = snapshot.data ?? [];
+          final groups = groupSnapshot.data ?? [];
+          final userGroupIds = groups.map((g) => g.id).where((id) => id.isNotEmpty).toList();
 
-          if (activities.isEmpty) {
+          if (userGroupIds.isEmpty) {
             return const EmptyStateWidget(
               icon: Icons.history_toggle_off_rounded,
               title: 'No Activity Logged Yet',
-              description: 'Group creations, expense additions, edits, and settlements will automatically appear in this activity feed.',
+              description: 'Create or join a group to start tracking activity feed.',
             );
           }
 
-          final interval = AdUnitIds.useTestAds
-              ? 2
-              : AppConfigService.instance.currentConfig.nativeAdInterval;
+          final Map<String, String> groupNamesMap = {
+            for (final g in groups) g.id: g.name,
+          };
 
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: activities.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final activity = activities[index];
-              final itemTile = _buildActivityItem(activity);
-              if ((index + 1) % interval == 0) {
-                return Column(
-                  children: [
-                    itemTile,
-                    const NativeAdCard(),
-                  ],
+          return StreamBuilder<List<ActivityLog>>(
+            stream: activityService.getActivitiesForUserGroups(userGroupIds),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Center(
+                  child: Text(
+                    'Error loading activities: ${snapshot.error}',
+                    style: const TextStyle(color: AppColors.negative),
+                  ),
                 );
               }
-              return itemTile;
+
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(
+                  child: CircularProgressIndicator(color: AppColors.primary),
+                );
+              }
+
+              final rawActivities = snapshot.data ?? [];
+
+              // Client-side guard filtering out any log whose groupId is not in user's joined groups
+              final userGroupIdSet = userGroupIds.toSet();
+              final activities = rawActivities
+                  .where((log) => userGroupIdSet.contains(log.groupId))
+                  .toList();
+
+              if (activities.isEmpty) {
+                return const EmptyStateWidget(
+                  icon: Icons.history_toggle_off_rounded,
+                  title: 'No Activity Logged Yet',
+                  description: 'Group creations, expense additions, edits, and settlements will automatically appear in this activity feed.',
+                );
+              }
+
+              final interval = AdUnitIds.useTestAds
+                  ? 2
+                  : AppConfigService.instance.currentConfig.nativeAdInterval;
+
+              return ListView.separated(
+                padding: const EdgeInsets.all(16),
+                itemCount: activities.length,
+                separatorBuilder: (context, index) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final activity = activities[index];
+                  final itemTile = _buildActivityItem(activity, groupNamesMap);
+                  if ((index + 1) % interval == 0) {
+                    return Column(
+                      children: [
+                        itemTile,
+                        const NativeAdCard(),
+                      ],
+                    );
+                  }
+                  return itemTile;
+                },
+              );
             },
           );
         },
@@ -77,11 +112,11 @@ class ActivitiesPage extends StatelessWidget {
     );
   }
 
-  Widget _buildActivityItem(ActivityLog activity) {
+  Widget _buildActivityItem(ActivityLog activity, Map<String, String> groupNamesMap) {
     final iconData = _getIconForType(activity.type);
     final iconColor = _getColorForType(activity.type);
     final displayActor = _resolveActorDisplayName(activity);
-    final displayGroupName = _resolveGroupDisplayName(activity);
+    final displayGroupName = _resolveGroupDisplayName(activity, groupNamesMap);
 
     return Card(
       child: Padding(
@@ -192,7 +227,10 @@ class ActivitiesPage extends StatelessWidget {
     return 'Member';
   }
 
-  String _resolveGroupDisplayName(ActivityLog activity) {
+  String _resolveGroupDisplayName(ActivityLog activity, Map<String, String> groupNamesMap) {
+    if (groupNamesMap.containsKey(activity.groupId)) {
+      return groupNamesMap[activity.groupId]!;
+    }
     if (activity.groupName.isNotEmpty && activity.groupName != activity.groupId) {
       return activity.groupName;
     }

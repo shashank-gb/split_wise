@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:split_wise/models/activity.dart';
+import 'package:split_wise/services/app_config_service.dart';
 
 class ActivityService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -24,6 +25,7 @@ class ActivityService {
       final currentGroupId = groupId ?? '';
       final currentGroupName = (groupName != null && groupName.isNotEmpty) ? groupName : currentGroupId;
 
+      // Add new log document
       await _firestore.collection('activity_logs').add({
         'title': title,
         'description': description,
@@ -35,15 +37,58 @@ class ActivityService {
         'groupName': currentGroupName,
         'timestamp': FieldValue.serverTimestamp(),
       });
+
+      // Trim oldest logs beyond maxActivityLogsPerGroup to bound Firestore storage
+      if (currentGroupId.isNotEmpty) {
+        final maxLogs = AppConfigService.instance.currentConfig.maxActivityLogsPerGroup;
+        if (maxLogs > 0) {
+          final existingLogs = await _firestore
+              .collection('activity_logs')
+              .where('groupId', isEqualTo: currentGroupId)
+              .orderBy('timestamp', descending: true)
+              .get();
+
+          if (existingLogs.docs.length > maxLogs) {
+            final batch = _firestore.batch();
+            final docsToDelete = existingLogs.docs.sublist(maxLogs);
+            for (final doc in docsToDelete) {
+              batch.delete(doc.reference);
+            }
+            await batch.commit();
+          }
+        }
+      }
     } catch (e) {
       debugPrint('Error logging activity: $e');
     }
   }
 
+  /// Streams activity logs strictly for groups joined by the user.
+  Stream<List<ActivityLog>> getActivitiesForUserGroups(List<String> userGroupIds) {
+    if (userGroupIds.isEmpty) {
+      return Stream.value([]);
+    }
+
+    // NOTE: Firestore `whereIn` accepts at most 30 items per query. If a user ever exceeds 30 joined groups, chunk queries or a `visibleToIds` array-contains field should be used.
+    final limitedGroupIds = userGroupIds.take(30).toList();
+
+    return _firestore
+        .collection('activity_logs')
+        .where('groupId', whereIn: limitedGroupIds)
+        .orderBy('timestamp', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snapshot) => snapshot.docs
+            .map((doc) => ActivityLog.fromMap(doc.data(), doc.id))
+            .toList());
+  }
+
+  /// Default fallback stream for all activities
   Stream<List<ActivityLog>> getActivities() {
     return _firestore
         .collection('activity_logs')
         .orderBy('timestamp', descending: true)
+        .limit(50)
         .snapshots()
         .map((snapshot) => snapshot.docs
             .map((doc) => ActivityLog.fromMap(doc.data(), doc.id))

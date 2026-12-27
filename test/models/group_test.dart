@@ -4,7 +4,7 @@ import 'package:split_wise/models/group_member.dart';
 
 void main() {
   group('Group Model Tests', () {
-    test('Group toMap and fromMap serialization with linkedAccountName and inviteCode', () {
+    test('Group toMap and fromMap serialization with txCount', () {
       final now = DateTime.now();
       final group = Group(
         id: 'group_1',
@@ -24,16 +24,19 @@ void main() {
             linkedAccountName: 'Rahul Sharma',
           ),
         },
+        txCount: 15,
       );
 
       final map = group.toMap();
       expect(map['name'], equals('Summer Trip'));
+      expect(map['txCount'], equals(15));
       expect(map['members']['pending_2']['displayName'], equals('Rahul (Office)'));
       expect(map['members']['pending_2']['linkedAccountName'], equals('Rahul Sharma'));
       expect(map['members']['pending_2']['inviteCode'], equals('X7K9P2'));
 
       final parsedGroup = Group.fromMap(map, 'group_1');
       expect(parsedGroup.name, equals('Summer Trip'));
+      expect(parsedGroup.txCount, equals(15));
       expect(parsedGroup.members['pending_2']?.displayName, equals('Rahul (Office)'));
       expect(parsedGroup.members['pending_2']?.linkedAccountName, equals('Rahul Sharma'));
       expect(parsedGroup.members['pending_2']?.inviteCode, equals('X7K9P2'));

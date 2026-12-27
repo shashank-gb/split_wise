@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:split_wise/firebase/group_service.dart';
+import 'package:split_wise/models/app_user.dart';
 import 'package:split_wise/models/group.dart';
 import 'package:split_wise/models/group_member.dart';
+import 'package:split_wise/services/app_config_service.dart';
+import 'package:split_wise/services/user_service.dart';
 import 'package:split_wise/theme/app_theme.dart';
 import 'package:split_wise/theme/custom_widgets.dart';
 
@@ -354,6 +357,40 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
 
   Future<void> _createGroup() async {
     if (_formKey.currentState!.validate()) {
+      final user = UserService.instance.currentUser;
+      final plan = user?.effectivePlan ?? SubscriptionPlan.free;
+      final maxGroups = AppConfigService.instance.currentConfig.maxGroupsForPlan(plan);
+
+      if (maxGroups != -1) {
+        final groupService = Provider.of<GroupService>(context, listen: false);
+        final existingGroups = await groupService.getGroups().first;
+        if (existingGroups.length >= maxGroups) {
+          if (mounted) {
+            showDialog(
+              context: context,
+              builder: (context) => AlertDialog(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                title: const Row(
+                  children: [
+                    Icon(Icons.workspace_premium_rounded, color: AppColors.primary),
+                    SizedBox(width: 8),
+                    Text('Group Limit Reached'),
+                  ],
+                ),
+                content: Text('Your ${plan.name.toUpperCase()} plan is limited to $maxGroups groups.\n\nUpgrade to Lite or Pro in Account Settings to create more groups!'),
+                actions: [
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            );
+          }
+          return;
+        }
+      }
+
       setState(() => _isLoading = true);
       try {
         final groupService = Provider.of<GroupService>(context, listen: false);

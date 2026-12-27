@@ -12,6 +12,7 @@ class Group {
   final List<String> memberIds; // Real UIDs + pending_<uuid>s
   final List<String> pendingTokens; // Lookup tokens ONLY for unclaimed members
   final Map<String, GroupMember> members; // Keyed by memberId
+  final int txCount; // Count of total expenses in group
 
   Group({
     required this.id,
@@ -22,6 +23,7 @@ class Group {
     required this.memberIds,
     required this.pendingTokens,
     required this.members,
+    this.txCount = 0,
   });
 
   /// Helper list getter for UI iteration
@@ -59,6 +61,7 @@ class Group {
       memberIds: List<String>.from(data['memberIds'] ?? []),
       pendingTokens: List<String>.from(data['pendingTokens'] ?? data['pendingIdentifiers'] ?? []),
       members: parsedMembers,
+      txCount: (data['txCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -71,6 +74,7 @@ class Group {
       'memberIds': memberIds,
       'pendingTokens': pendingTokens,
       'members': members.map((key, val) => MapEntry(key, val.toMap())),
+      'txCount': txCount,
     };
   }
 

@@ -31,27 +31,30 @@ class Expense {
   bool get splitEqually => true;
 
   factory Expense.fromMap(Map<String, dynamic> data, String id) {
+    final dateVal = data['t'] ?? data['date'];
     DateTime parsedDate;
-    if (data['date'] is int) {
-      parsedDate = DateTime.fromMillisecondsSinceEpoch(data['date']);
-    } else if (data['date'] is Timestamp) {
-      parsedDate = (data['date'] as Timestamp).toDate();
+    if (dateVal is int) {
+      parsedDate = DateTime.fromMillisecondsSinceEpoch(dateVal);
+    } else if (dateVal is Timestamp) {
+      parsedDate = dateVal.toDate();
     } else {
       parsedDate = DateTime.now();
     }
 
+    final createdVal = data['c'] ?? data['createdAt'];
     DateTime parsedCreatedAt;
-    if (data['createdAt'] is Timestamp) {
-      parsedCreatedAt = (data['createdAt'] as Timestamp).toDate();
-    } else if (data['createdAt'] is int) {
-      parsedCreatedAt = DateTime.fromMillisecondsSinceEpoch(data['createdAt']);
+    if (createdVal is Timestamp) {
+      parsedCreatedAt = createdVal.toDate();
+    } else if (createdVal is int) {
+      parsedCreatedAt = DateTime.fromMillisecondsSinceEpoch(createdVal);
     } else {
       parsedCreatedAt = DateTime.now();
     }
 
+    final rawSplitsData = data['s'] ?? data['splits'];
     final Map<String, double> parsedSplits = {};
-    if (data['splits'] is Map) {
-      final rawMap = data['splits'] as Map<String, dynamic>;
+    if (rawSplitsData is Map) {
+      final rawMap = rawSplitsData as Map<String, dynamic>;
       rawMap.forEach((key, val) {
         parsedSplits[key] = (val as num).toDouble();
       });
@@ -59,27 +62,27 @@ class Expense {
 
     return Expense(
       id: id,
-      groupId: data['groupId'] ?? '',
-      description: data['description'] ?? '',
-      amount: (data['amount'] ?? 0).toDouble(),
+      groupId: data['g'] ?? data['groupId'] ?? '',
+      description: data['d'] ?? data['description'] ?? '',
+      amount: (data['a'] ?? data['amount'] ?? 0).toDouble(),
       date: parsedDate,
-      createdById: data['createdById'] ?? '',
+      createdById: data['cb'] ?? data['createdById'] ?? '',
       createdAt: parsedCreatedAt,
-      paidById: data['paidById'] ?? '',
+      paidById: data['p'] ?? data['paidById'] ?? '',
       splits: parsedSplits,
     );
   }
 
   Map<String, dynamic> toMap() {
     return {
-      'groupId': groupId,
-      'description': description,
-      'amount': amount,
-      'date': date.millisecondsSinceEpoch,
-      'createdById': createdById,
-      'createdAt': createdAt,
-      'paidById': paidById,
-      'splits': splits,
+      'g': groupId,
+      'd': description,
+      'a': amount,
+      't': date.millisecondsSinceEpoch,
+      'cb': createdById,
+      'c': createdAt,
+      'p': paidById,
+      's': splits,
     };
   }
 }

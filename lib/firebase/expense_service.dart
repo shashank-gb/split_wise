@@ -11,22 +11,40 @@ class ExpenseService {
   Stream<List<Expense>> getExpensesByGroup(String groupId) {
     return _firestore
         .collection('expenses')
-        .where('groupId', isEqualTo: groupId)
+        .where('g', isEqualTo: groupId)
         .snapshots()
-        .map((snapshot) => snapshot.docs
-        .map((doc) => Expense.fromMap(doc.data(), doc.id))
-        .toList());
+        .asyncMap((snapshot) async {
+          if (snapshot.docs.isNotEmpty) {
+            return snapshot.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
+          }
+
+          // Fallback query for older uncompressed documents
+          final legacySnap = await _firestore
+              .collection('expenses')
+              .where('groupId', isEqualTo: groupId)
+              .get();
+
+          return legacySnap.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
+        });
   }
 
   Future<List<Expense>> fetchExpensesOfGroup(String groupId) async {
     final snapshot = await _firestore
         .collection('expenses')
+        .where('g', isEqualTo: groupId)
+        .get();
+
+    if (snapshot.docs.isNotEmpty) {
+      return snapshot.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
+    }
+
+    // Fallback query for older uncompressed documents
+    final legacySnap = await _firestore
+        .collection('expenses')
         .where('groupId', isEqualTo: groupId)
         .get();
 
-    return snapshot.docs.map(
-            (doc) => Expense.fromMap(doc.data(), doc.id))
-        .toList();
+    return legacySnap.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
   }
 
   Future<void> addExpense({
@@ -43,16 +61,31 @@ class ExpenseService {
       final createdById = user?.uid ?? paidById;
       final resolvedGroupName = groupName ?? await _getGroupName(groupId);
 
-      await _firestore.collection('expenses').add({
-        'groupId': groupId,
-        'description': description,
-        'amount': amount,
-        'date': date.millisecondsSinceEpoch,
-        'createdById': createdById,
-        'paidById': paidById,
-        'splits': splits,
-        'createdAt': FieldValue.serverTimestamp(),
+      final newExpense = Expense(
+        id: '',
+        groupId: groupId,
+        description: description,
+        amount: amount,
+        date: date,
+        createdById: createdById,
+        createdAt: DateTime.now(),
+        paidById: paidById,
+        splits: splits,
+      );
+
+      final batch = _firestore.batch();
+      final expDocRef = _firestore.collection('expenses').doc();
+
+      final expMap = newExpense.toMap();
+      expMap['c'] = FieldValue.serverTimestamp();
+      batch.set(expDocRef, expMap);
+
+      // Atomically increment txCount on group doc
+      batch.update(_firestore.collection('groups').doc(groupId), {
+        'txCount': FieldValue.increment(1),
       });
+
+      await batch.commit();
 
       await ActivityService().logActivity(
         title: 'Expense Added',
@@ -81,14 +114,22 @@ class ExpenseService {
       final user = _auth.currentUser;
       final resolvedGroupName = groupName ?? await _getGroupName(groupId);
 
-      await _firestore.collection('expenses').doc(expenseId).update({
-        'groupId': groupId,
-        'description': description,
-        'amount': amount,
-        'date': date.millisecondsSinceEpoch,
-        'paidById': paidById,
-        'splits': splits,
-      });
+      final updatedExpense = Expense(
+        id: expenseId,
+        groupId: groupId,
+        description: description,
+        amount: amount,
+        date: date,
+        createdById: user?.uid ?? paidById,
+        createdAt: date,
+        paidById: paidById,
+        splits: splits,
+      );
+
+      final expMap = updatedExpense.toMap();
+      expMap.remove('c'); // Do not overwrite creation timestamp
+
+      await _firestore.collection('expenses').doc(expenseId).update(expMap);
 
       await ActivityService().logActivity(
         title: 'Expense Updated',
@@ -106,12 +147,27 @@ class ExpenseService {
   Future<void> deleteExpense(String expenseId, {String? groupName}) async {
     final user = _auth.currentUser;
     final doc = await _firestore.collection('expenses').doc(expenseId).get();
-    final data = doc.data();
-    final description = data?['description'] ?? 'Expense';
-    final groupId = data?['groupId'] ?? '';
+    if (!doc.exists) return;
+
+    final expense = Expense.fromMap(doc.data()!, doc.id);
+    final description = expense.description;
+    final groupId = expense.groupId;
     final resolvedGroupName = groupName ?? await _getGroupName(groupId);
 
-    await _firestore.collection('expenses').doc(expenseId).delete();
+    final batch = _firestore.batch();
+    batch.delete(doc.reference);
+
+    if (groupId.isNotEmpty) {
+      final groupDoc = await _firestore.collection('groups').doc(groupId).get();
+      final currentTxCount = (groupDoc.data()?['txCount'] as num?)?.toInt() ?? 0;
+      if (currentTxCount > 0) {
+        batch.update(_firestore.collection('groups').doc(groupId), {
+          'txCount': FieldValue.increment(-1),
+        });
+      }
+    }
+
+    await batch.commit();
 
     await ActivityService().logActivity(
       title: 'Expense Deleted',

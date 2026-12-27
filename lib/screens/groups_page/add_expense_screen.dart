@@ -4,10 +4,13 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:split_wise/firebase/expense_service.dart';
 import 'package:split_wise/firebase/group_service.dart';
+import 'package:split_wise/models/app_user.dart';
 import 'package:split_wise/models/expense.dart';
 import 'package:split_wise/models/group_member.dart';
 import 'package:split_wise/services/ad_frequency_manager.dart';
 import 'package:split_wise/services/ad_manager.dart';
+import 'package:split_wise/services/app_config_service.dart';
+import 'package:split_wise/services/user_service.dart';
 import 'package:split_wise/theme/app_theme.dart';
 import 'package:split_wise/theme/custom_widgets.dart';
 
@@ -21,12 +24,14 @@ class AddExpenseScreen extends StatefulWidget {
   final String groupId;
   final String groupName;
   final Expense? expense;
+  final int? groupTxCount;
 
   const AddExpenseScreen({
     super.key,
     required this.groupId,
     required this.groupName,
     this.expense,
+    this.groupTxCount,
   });
 
   @override
@@ -118,6 +123,14 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     final isEditing = widget.expense != null;
     final currentUser = FirebaseAuth.instance.currentUser;
 
+    final user = UserService.instance.currentUser;
+    final plan = user?.effectivePlan ?? SubscriptionPlan.free;
+    final maxTx = AppConfigService.instance.currentConfig.maxTxPerGroupForPlan(plan);
+    final currentTx = widget.groupTxCount ?? 0;
+
+    final bool showWarningBanner = maxTx != -1 && !isEditing && currentTx >= (maxTx * 0.8).floor();
+    final int remainingTx = maxTx - currentTx;
+
     return Scaffold(
       appBar: AppBar(
         title: Text(isEditing ? 'Edit Expense' : 'Add Expense'),
@@ -164,7 +177,38 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
+
+            // Subtle Warning Banner when usage reaches 80% of tier limit
+            if (showWarningBanner) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '$remainingTx transactions remaining for ${plan.name.toUpperCase()} plan (limit: $maxTx)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF92400E),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+
+            const SizedBox(height: 12),
 
             // Prominent Amount Input Card
             Card(
@@ -457,6 +501,35 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
     if (!_splitEqually && _selectedFriends.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select at least one member to split with')),
+      );
+      return;
+    }
+
+    final user = UserService.instance.currentUser;
+    final plan = user?.effectivePlan ?? SubscriptionPlan.free;
+    final maxTx = AppConfigService.instance.currentConfig.maxTxPerGroupForPlan(plan);
+    final currentTx = widget.groupTxCount ?? 0;
+
+    if (widget.expense == null && maxTx != -1 && currentTx >= maxTx) {
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Row(
+            children: [
+              Icon(Icons.workspace_premium_rounded, color: AppColors.primary),
+              SizedBox(width: 8),
+              Text('Transaction Limit Reached'),
+            ],
+          ),
+          content: Text('This group has reached the limit of $maxTx transactions for your ${plan.name.toUpperCase()} plan.\n\nUpgrade to Lite or Pro in Account Settings to add more bills!'),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
       );
       return;
     }

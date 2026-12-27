@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:split_wise/models/app_user.dart';
 
 class AppConfig {
   final bool enableBannerAd;
@@ -17,6 +18,15 @@ class AppConfig {
   final String rewardedInterstitialAdUnitId;
   final String nativeAdUnitId;
 
+  // Remote-configurable group & transaction limits (-1 means unlimited)
+  final int freeMaxGroups;
+  final int liteMaxGroups;
+  final int proMaxGroups;
+  final int freeMaxTxPerGroup;
+  final int liteMaxTxPerGroup;
+  final int proMaxTxPerGroup;
+  final int maxActivityLogsPerGroup;
+
   const AppConfig({
     this.enableBannerAd = true,
     this.enableInterstitialAd = true,
@@ -32,7 +42,36 @@ class AppConfig {
     this.rewardedAdUnitId = '',
     this.rewardedInterstitialAdUnitId = '',
     this.nativeAdUnitId = '',
+    this.freeMaxGroups = 10,
+    this.liteMaxGroups = 100,
+    this.proMaxGroups = -1,
+    this.freeMaxTxPerGroup = 100,
+    this.liteMaxTxPerGroup = 500,
+    this.proMaxTxPerGroup = -1,
+    this.maxActivityLogsPerGroup = 20,
   });
+
+  int maxGroupsForPlan(SubscriptionPlan plan) {
+    switch (plan) {
+      case SubscriptionPlan.free:
+        return freeMaxGroups;
+      case SubscriptionPlan.lite:
+        return liteMaxGroups;
+      case SubscriptionPlan.pro:
+        return proMaxGroups;
+    }
+  }
+
+  int maxTxPerGroupForPlan(SubscriptionPlan plan) {
+    switch (plan) {
+      case SubscriptionPlan.free:
+        return freeMaxTxPerGroup;
+      case SubscriptionPlan.lite:
+        return liteMaxTxPerGroup;
+      case SubscriptionPlan.pro:
+        return proMaxTxPerGroup;
+    }
+  }
 
   factory AppConfig.fromMap(Map<String, dynamic>? map) {
     if (map == null) return const AppConfig();
@@ -51,6 +90,13 @@ class AppConfig {
       rewardedAdUnitId: (map['rewardedAdUnitId'] as String?) ?? '',
       rewardedInterstitialAdUnitId: (map['rewardedInterstitialAdUnitId'] as String?) ?? '',
       nativeAdUnitId: (map['nativeAdUnitId'] as String?) ?? '',
+      freeMaxGroups: (map['freeMaxGroups'] as num?)?.toInt() ?? 10,
+      liteMaxGroups: (map['liteMaxGroups'] as num?)?.toInt() ?? 100,
+      proMaxGroups: (map['proMaxGroups'] as num?)?.toInt() ?? -1,
+      freeMaxTxPerGroup: (map['freeMaxTxPerGroup'] as num?)?.toInt() ?? 100,
+      liteMaxTxPerGroup: (map['liteMaxTxPerGroup'] as num?)?.toInt() ?? 500,
+      proMaxTxPerGroup: (map['proMaxTxPerGroup'] as num?)?.toInt() ?? -1,
+      maxActivityLogsPerGroup: (map['maxActivityLogsPerGroup'] as num?)?.toInt() ?? 20,
     );
   }
 
@@ -70,6 +116,13 @@ class AppConfig {
       'rewardedAdUnitId': rewardedAdUnitId,
       'rewardedInterstitialAdUnitId': rewardedInterstitialAdUnitId,
       'nativeAdUnitId': nativeAdUnitId,
+      'freeMaxGroups': freeMaxGroups,
+      'liteMaxGroups': liteMaxGroups,
+      'proMaxGroups': proMaxGroups,
+      'freeMaxTxPerGroup': freeMaxTxPerGroup,
+      'liteMaxTxPerGroup': liteMaxTxPerGroup,
+      'proMaxTxPerGroup': proMaxTxPerGroup,
+      'maxActivityLogsPerGroup': maxActivityLogsPerGroup,
     };
   }
 
