@@ -25,18 +25,20 @@ class ActivityService {
       final currentGroupId = groupId ?? '';
       final currentGroupName = (groupName != null && groupName.isNotEmpty) ? groupName : currentGroupId;
 
-      // Add new log document
-      await _firestore.collection('activity_logs').add({
-        'title': title,
-        'description': description,
-        'type': type.toString().split('.').last,
-        'groupId': currentGroupId,
-        'actorId': currentActorId,
-        'actorName': currentActorName,
-        'userName': currentActorName,
-        'groupName': currentGroupName,
-        'timestamp': FieldValue.serverTimestamp(),
-      });
+      final newLog = ActivityLog(
+        id: '',
+        groupId: currentGroupId,
+        actorId: currentActorId,
+        actorName: currentActorName,
+        groupName: currentGroupName,
+        type: type,
+        title: title,
+        description: description,
+        timestamp: DateTime.now(),
+      );
+
+      // Add new log document with compact keys (g, gn, a, an, ty, ti, d, t)
+      await _firestore.collection('activity_logs').add(newLog.toMap());
 
       // Trim oldest logs beyond maxActivityLogsPerGroup to bound Firestore storage
       if (currentGroupId.isNotEmpty) {
@@ -44,8 +46,8 @@ class ActivityService {
         if (maxLogs > 0) {
           final existingLogs = await _firestore
               .collection('activity_logs')
-              .where('groupId', isEqualTo: currentGroupId)
-              .orderBy('timestamp', descending: true)
+              .where('g', isEqualTo: currentGroupId)
+              .orderBy('t', descending: true)
               .get();
 
           if (existingLogs.docs.length > maxLogs) {
@@ -63,7 +65,7 @@ class ActivityService {
     }
   }
 
-  /// Streams activity logs strictly for groups joined by the user.
+  /// Streams activity logs strictly for groups joined by the user using compact keys.
   Stream<List<ActivityLog>> getActivitiesForUserGroups(List<String> userGroupIds) {
     if (userGroupIds.isEmpty) {
       return Stream.value([]);
@@ -74,24 +76,44 @@ class ActivityService {
 
     return _firestore
         .collection('activity_logs')
-        .where('groupId', whereIn: limitedGroupIds)
-        .orderBy('timestamp', descending: true)
+        .where('g', whereIn: limitedGroupIds)
+        .orderBy('t', descending: true)
         .limit(50)
         .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => ActivityLog.fromMap(doc.data(), doc.id))
-            .toList());
+        .asyncMap((snapshot) async {
+          if (snapshot.docs.isNotEmpty) {
+            return snapshot.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
+          }
+
+          // Fallback query for older uncompressed documents
+          final legacySnap = await _firestore
+              .collection('activity_logs')
+              .where('groupId', whereIn: limitedGroupIds)
+              .get();
+
+          return legacySnap.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
+        });
   }
 
   /// Default fallback stream for all activities
   Stream<List<ActivityLog>> getActivities() {
     return _firestore
         .collection('activity_logs')
-        .orderBy('timestamp', descending: true)
+        .orderBy('t', descending: true)
         .limit(50)
         .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => ActivityLog.fromMap(doc.data(), doc.id))
-            .toList());
+        .asyncMap((snapshot) async {
+          if (snapshot.docs.isNotEmpty) {
+            return snapshot.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
+          }
+
+          final legacySnap = await _firestore
+              .collection('activity_logs')
+              .orderBy('timestamp', descending: true)
+              .limit(50)
+              .get();
+
+          return legacySnap.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
+        });
   }
 }

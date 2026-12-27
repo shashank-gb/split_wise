@@ -37,41 +37,42 @@ class ActivityLog {
   String get userName => actorName;
 
   factory ActivityLog.fromMap(Map<String, dynamic> data, String id) {
+    final tVal = data['t'] ?? data['timestamp'];
     DateTime parsedDate;
-    if (data['timestamp'] is Timestamp) {
-      parsedDate = (data['timestamp'] as Timestamp).toDate();
-    } else if (data['timestamp'] is int) {
-      parsedDate = DateTime.fromMillisecondsSinceEpoch(data['timestamp']);
+    if (tVal is Timestamp) {
+      parsedDate = tVal.toDate();
+    } else if (tVal is int) {
+      parsedDate = DateTime.fromMillisecondsSinceEpoch(tVal);
     } else {
       parsedDate = DateTime.now();
     }
 
-    final parsedActorName = data['actorName'] ?? data['userName'] ?? 'Someone';
-    final parsedGroupName = data['groupName'] ?? data['groupId'] ?? '';
+    final parsedActorName = data['an'] ?? data['actorName'] ?? data['userName'] ?? 'Someone';
+    final parsedGroupName = data['gn'] ?? data['groupName'] ?? data['g'] ?? data['groupId'] ?? '';
 
     return ActivityLog(
       id: id,
-      groupId: data['groupId'] ?? parsedGroupName,
-      actorId: data['actorId'] ?? 'actor',
+      groupId: data['g'] ?? data['groupId'] ?? parsedGroupName,
+      actorId: data['a'] ?? data['actorId'] ?? 'actor',
       actorName: parsedActorName,
       groupName: parsedGroupName,
-      title: data['title'] ?? '',
-      description: data['description'] ?? '',
-      type: _stringToType(data['type'] ?? 'other'),
+      title: data['ti'] ?? data['title'] ?? '',
+      description: data['d'] ?? data['description'] ?? '',
+      type: _stringToType(data['ty'] ?? data['type'] ?? 'other'),
       timestamp: parsedDate,
     );
   }
 
   Map<String, dynamic> toMap() {
     return {
-      'groupId': groupId,
-      'actorId': actorId,
-      'actorName': actorName,
-      'groupName': groupName,
-      'title': title,
-      'description': description,
-      'type': _typeToString(type),
-      'timestamp': FieldValue.serverTimestamp(),
+      'g': groupId,
+      'gn': groupName,
+      'a': actorId,
+      'an': actorName,
+      'ty': _typeToString(type),
+      'ti': title,
+      'd': description,
+      't': FieldValue.serverTimestamp(),
     };
   }
 
