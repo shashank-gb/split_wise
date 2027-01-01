@@ -26,11 +26,10 @@ class UserService {
       final trimmedName = newName.trim();
       if (trimmedName.isEmpty) throw Exception('Name cannot be empty');
 
-      // 1. Update users/{uid} document
+      // 1. Update users/{uid} document with compact keys (dn, ua)
       await _firestore.collection('users').doc(uid).update({
-        'displayName': trimmedName,
-        'name': trimmedName,
-        'updatedAt': FieldValue.serverTimestamp(),
+        'dn': trimmedName,
+        'ua': FieldValue.serverTimestamp(),
       });
 
       // 2. Best-effort update FirebaseAuth user profile
@@ -41,18 +40,18 @@ class UserService {
         });
       }
 
-      // 3. Query all groups where memberIds arrayContains uid
+      // 3. Query all groups where memberIds arrayContains uid (compact key 'mi')
       final groupsQuery = await _firestore
           .collection('groups')
-          .where('memberIds', arrayContains: uid)
+          .where('mi', arrayContains: uid)
           .get();
 
       if (groupsQuery.docs.isNotEmpty) {
         final batch = _firestore.batch();
         for (final doc in groupsQuery.docs) {
           batch.update(doc.reference, {
-            'members.$uid.displayName': trimmedName,
-            'members.$uid.linkedAccountName': trimmedName,
+            'm.$uid.dn': trimmedName,
+            'm.$uid.ln': trimmedName,
           });
         }
         await batch.commit();
@@ -106,10 +105,10 @@ class UserService {
         debugPrint('AdDebug: Created default free user profile for ${firebaseUser.uid}');
       } else {
         await docRef.update({
-          'lookupTokens': tokens,
-          if (firebaseUser.email != null) 'email': firebaseUser.email,
-          if (firebaseUser.phoneNumber != null) 'phone': firebaseUser.phoneNumber,
-          'updatedAt': FieldValue.serverTimestamp(),
+          'lt': tokens,
+          if (firebaseUser.email != null) 'e': firebaseUser.email,
+          if (firebaseUser.phoneNumber != null) 'p': firebaseUser.phoneNumber,
+          'ua': FieldValue.serverTimestamp(),
         });
         final updatedSnap = await docRef.get();
         _currentUser = AppUser.fromFirestore(updatedSnap);
@@ -129,7 +128,7 @@ class UserService {
     try {
       final groupsQuery = await _firestore
           .collection('groups')
-          .where('pendingTokens', arrayContainsAny: userTokens)
+          .where('pt', arrayContainsAny: userTokens)
           .get();
 
       final batch = _firestore.batch();
@@ -177,23 +176,23 @@ class UserService {
             linkedAccountName: firebaseUser.displayName,
           );
 
-          // Batch update group document
+          // Batch update group document with compact keys (mi, pt, m)
           batch.update(_firestore.collection('groups').doc(group.id), {
-            'memberIds': updatedMemberIds,
-            'pendingTokens': updatedPendingTokens,
-            'members': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
+            'mi': updatedMemberIds,
+            'pt': updatedPendingTokens,
+            'm': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
           });
 
-          // 4. Batch update expenses for this group
+          // 4. Batch update expenses for this group (compact key 'g', 'p', 's')
           final expensesQuery = await _firestore
               .collection('expenses')
-              .where('groupId', isEqualTo: group.id)
+              .where('g', isEqualTo: group.id)
               .get();
 
           for (final expDoc in expensesQuery.docs) {
             final expData = expDoc.data();
-            final String paidById = expData['paidById'] ?? '';
-            final Map<String, dynamic> rawSplits = Map<String, dynamic>.from(expData['splits'] ?? {});
+            final String paidById = expData['p'] ?? '';
+            final Map<String, dynamic> rawSplits = Map<String, dynamic>.from(expData['s'] ?? {});
 
             bool expNeedsUpdate = false;
             String newPaidById = paidById;
@@ -215,8 +214,8 @@ class UserService {
 
             if (expNeedsUpdate) {
               batch.update(expDoc.reference, {
-                'paidById': newPaidById,
-                'splits': newSplits,
+                'p': newPaidById,
+                's': newSplits,
               });
             }
           }
@@ -257,9 +256,9 @@ class UserService {
   Future<void> updateDailyTxCount(String uid, int count, String resetDate) async {
     try {
       await _firestore.collection('users').doc(uid).update({
-        'dailyTxCount': count,
-        'lastTxResetDate': resetDate,
-        'updatedAt': FieldValue.serverTimestamp(),
+        'dc': count,
+        'lr': resetDate,
+        'ua': FieldValue.serverTimestamp(),
       });
     } catch (e) {
       debugPrint('AdDebug: UserService updateDailyTxCount error: $e');
@@ -275,10 +274,10 @@ class UserService {
   }) async {
     try {
       await _firestore.collection('users').doc(uid).update({
-        'plan': plan.name,
-        'subscriptionStatus': status,
-        'subscriptionExpiresAt': expiresAt != null ? Timestamp.fromDate(expiresAt) : null,
-        'updatedAt': FieldValue.serverTimestamp(),
+        'pl': plan.name,
+        'ss': status,
+        'se': expiresAt != null ? Timestamp.fromDate(expiresAt) : null,
+        'ua': FieldValue.serverTimestamp(),
       });
       debugPrint('AdDebug: Updated subscription for $uid to ${plan.name} ($status)');
     } catch (e) {

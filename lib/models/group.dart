@@ -33,18 +33,20 @@ class Group {
   List<String> get pendingIdentifiers => pendingTokens;
 
   factory Group.fromMap(Map<String, dynamic> data, String id) {
+    final caVal = data['ca'] ?? data['createdAt'];
     DateTime parsedCreatedAt;
-    if (data['createdAt'] is Timestamp) {
-      parsedCreatedAt = (data['createdAt'] as Timestamp).toDate();
-    } else if (data['createdAt'] is int) {
-      parsedCreatedAt = DateTime.fromMillisecondsSinceEpoch(data['createdAt']);
+    if (caVal is Timestamp) {
+      parsedCreatedAt = caVal.toDate();
+    } else if (caVal is int) {
+      parsedCreatedAt = DateTime.fromMillisecondsSinceEpoch(caVal);
     } else {
       parsedCreatedAt = DateTime.now();
     }
 
+    final rawMembersMap = data['m'] ?? data['members'];
     final Map<String, GroupMember> parsedMembers = {};
-    if (data['members'] is Map) {
-      final rawMap = data['members'] as Map<String, dynamic>;
+    if (rawMembersMap is Map) {
+      final rawMap = rawMembersMap as Map<String, dynamic>;
       rawMap.forEach((key, val) {
         if (val is Map<String, dynamic>) {
           parsedMembers[key] = GroupMember.fromMap(val);
@@ -54,27 +56,27 @@ class Group {
 
     return Group(
       id: id,
-      name: data['name'] ?? '',
-      type: _stringToGroupType(data['type'] ?? 'other'),
-      createdById: data['createdById'] ?? '',
+      name: data['n'] ?? data['name'] ?? '',
+      type: _stringToGroupType(data['ty'] ?? data['type'] ?? 'other'),
+      createdById: data['cb'] ?? data['createdById'] ?? '',
       createdAt: parsedCreatedAt,
-      memberIds: List<String>.from(data['memberIds'] ?? []),
-      pendingTokens: List<String>.from(data['pendingTokens'] ?? data['pendingIdentifiers'] ?? []),
+      memberIds: List<String>.from(data['mi'] ?? data['memberIds'] ?? []),
+      pendingTokens: List<String>.from(data['pt'] ?? data['pendingTokens'] ?? data['pendingIdentifiers'] ?? []),
       members: parsedMembers,
-      txCount: (data['txCount'] as num?)?.toInt() ?? 0,
+      txCount: (data['tc'] ?? data['txCount'] as num?)?.toInt() ?? 0,
     );
   }
 
   Map<String, dynamic> toMap() {
     return {
-      'name': name,
-      'type': _groupTypeToString(type),
-      'createdById': createdById,
-      'createdAt': createdAt,
-      'memberIds': memberIds,
-      'pendingTokens': pendingTokens,
-      'members': members.map((key, val) => MapEntry(key, val.toMap())),
-      'txCount': txCount,
+      'n': name,
+      'ty': _groupTypeToString(type),
+      'cb': createdById,
+      'ca': createdAt,
+      'mi': memberIds,
+      'pt': pendingTokens,
+      'm': members.map((key, val) => MapEntry(key, val.toMap())),
+      'tc': txCount,
     };
   }
 

@@ -4,7 +4,7 @@ import 'package:split_wise/models/group_member.dart';
 
 void main() {
   group('Group Model Tests', () {
-    test('Group toMap and fromMap serialization with txCount', () {
+    test('Group toMap and fromMap compact key serialization', () {
       final now = DateTime.now();
       final group = Group(
         id: 'group_1',
@@ -12,8 +12,8 @@ void main() {
         type: GroupType.trip,
         createdById: 'user_1',
         createdAt: now,
-        memberIds: ['user_1', 'pending_2'],
-        pendingTokens: ['email:friend@example.com'],
+        memberIds: const ['user_1', 'pending_2'],
+        pendingTokens: const ['email:friend@example.com'],
         members: {
           'user_1': GroupMember(displayName: 'Alice', isClaimed: true),
           'pending_2': GroupMember(
@@ -28,11 +28,12 @@ void main() {
       );
 
       final map = group.toMap();
-      expect(map['name'], equals('Summer Trip'));
-      expect(map['txCount'], equals(15));
-      expect(map['members']['pending_2']['displayName'], equals('Rahul (Office)'));
-      expect(map['members']['pending_2']['linkedAccountName'], equals('Rahul Sharma'));
-      expect(map['members']['pending_2']['inviteCode'], equals('X7K9P2'));
+      expect(map['n'], equals('Summer Trip'));
+      expect(map['tc'], equals(15));
+      expect(map['mi'], containsAll(['user_1', 'pending_2']));
+      expect(map['m']['pending_2']['dn'], equals('Rahul (Office)'));
+      expect(map['m']['pending_2']['ln'], equals('Rahul Sharma'));
+      expect(map['m']['pending_2']['co'], equals('X7K9P2'));
 
       final parsedGroup = Group.fromMap(map, 'group_1');
       expect(parsedGroup.name, equals('Summer Trip'));

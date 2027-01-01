@@ -39,7 +39,7 @@ class AppUser {
     required this.updatedAt,
   });
 
-  /// Alias for backward compatibility
+  /// Alias for backward compatibility in Dart
   String get name => displayName;
 
   bool get isSubscriptionActive {
@@ -78,7 +78,7 @@ class AppUser {
       return null;
     }
 
-    final planStr = (data['plan'] ?? 'free').toString().toLowerCase();
+    final planStr = (data['pl'] ?? data['plan'] ?? 'free').toString().toLowerCase();
     final planEnum = SubscriptionPlan.values.firstWhere(
       (e) => e.name == planStr,
       orElse: () => SubscriptionPlan.free,
@@ -86,44 +86,41 @@ class AppUser {
 
     return AppUser(
       uid: doc.id,
-      displayName: data['displayName'] ?? data['name'] ?? 'User',
-      email: data['email'] as String?,
-      phone: data['phone'] as String?,
-      photoUrl: data['photoUrl'] as String?,
-      lookupTokens: List<String>.from(data['lookupTokens'] ?? []),
+      displayName: data['dn'] ?? data['displayName'] ?? data['name'] ?? 'User',
+      email: data['e'] ?? data['email'] as String?,
+      phone: data['p'] ?? data['phone'] as String?,
+      photoUrl: data['pu'] ?? data['photoUrl'] as String?,
+      lookupTokens: List<String>.from(data['lt'] ?? data['lookupTokens'] ?? []),
       plan: planEnum,
-      subscriptionStatus: data['subscriptionStatus'] ?? 'none',
-      subscriptionExpiresAt: parseNullableDate(data['subscriptionExpiresAt']),
-      subscriptionProductId: data['subscriptionProductId'],
-      purchaseToken: data['purchaseToken'],
-      dailyTxCount: (data['dailyTxCount'] ?? 0) as int,
-      lastTxResetDate: data['lastTxResetDate'] ?? '',
-      fcmToken: data['fcmToken'],
-      createdAt: parseDate(data['createdAt']),
-      updatedAt: parseDate(data['updatedAt']),
+      subscriptionStatus: data['ss'] ?? data['subscriptionStatus'] ?? 'none',
+      subscriptionExpiresAt: parseNullableDate(data['se'] ?? data['subscriptionExpiresAt']),
+      subscriptionProductId: data['sp'] ?? data['subscriptionProductId'],
+      purchaseToken: data['pt'] ?? data['purchaseToken'],
+      dailyTxCount: (data['dc'] ?? data['dailyTxCount'] ?? 0) as int,
+      lastTxResetDate: data['lr'] ?? data['lastTxResetDate'] ?? '',
+      fcmToken: data['ft'] ?? data['fcmToken'],
+      createdAt: parseDate(data['ca'] ?? data['createdAt']),
+      updatedAt: parseDate(data['ua'] ?? data['updatedAt']),
     );
   }
 
   Map<String, dynamic> toFirestore() {
     return {
-      'displayName': displayName,
-      'name': displayName,
-      'email': email,
-      'phone': phone,
-      'photoUrl': photoUrl,
-      'lookupTokens': lookupTokens,
-      'plan': plan.name,
-      'subscriptionStatus': subscriptionStatus,
-      'subscriptionExpiresAt': subscriptionExpiresAt != null
-          ? Timestamp.fromDate(subscriptionExpiresAt!)
-          : null,
-      'subscriptionProductId': subscriptionProductId,
-      'purchaseToken': purchaseToken,
-      'dailyTxCount': dailyTxCount,
-      'lastTxResetDate': lastTxResetDate,
-      'fcmToken': fcmToken,
-      'createdAt': Timestamp.fromDate(createdAt),
-      'updatedAt': FieldValue.serverTimestamp(),
+      'dn': displayName,
+      'e': email,
+      'p': phone,
+      'pu': photoUrl,
+      'lt': lookupTokens,
+      'pl': plan.name,
+      'ss': subscriptionStatus,
+      'se': subscriptionExpiresAt != null ? Timestamp.fromDate(subscriptionExpiresAt!) : null,
+      'sp': subscriptionProductId,
+      'pt': purchaseToken,
+      'dc': dailyTxCount,
+      'lr': lastTxResetDate,
+      'ft': fcmToken,
+      'ca': Timestamp.fromDate(createdAt),
+      'ua': FieldValue.serverTimestamp(),
     };
   }
 }

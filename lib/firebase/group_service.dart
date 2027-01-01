@@ -27,10 +27,10 @@ class GroupService {
     if (user == null) throw Exception('User not authenticated');
 
     final data = inviteDocSnap.data() as Map<String, dynamic>;
-    final String code = data['code'] ?? inviteDocSnap.id;
-    final String groupId = data['groupId'] ?? '';
-    final String pendingMemberId = data['pendingMemberId'] ?? '';
-    final String pendingName = data['pendingName'] ?? 'Member';
+    final String code = data['co'] ?? data['code'] ?? inviteDocSnap.id;
+    final String groupId = data['g'] ?? data['groupId'] ?? '';
+    final String pendingMemberId = data['pm'] ?? data['pendingMemberId'] ?? '';
+    final String pendingName = data['pn'] ?? data['pendingName'] ?? 'Member';
 
     final groupDoc = await _firestore.collection('groups').doc(groupId).get();
     if (!groupDoc.exists) throw Exception('Group no longer exists');
@@ -44,21 +44,21 @@ class GroupService {
 
     final batch = _firestore.batch();
 
-    // 1. Update group.memberIds
+    // 1. Update group.memberIds (compact key 'mi')
     final updatedMemberIds = List<String>.from(group.memberIds);
     updatedMemberIds.remove(pendingMemberId);
     if (!updatedMemberIds.contains(user.uid)) {
       updatedMemberIds.add(user.uid);
     }
 
-    // 2. Remove token from group.pendingTokens
+    // 2. Remove token from group.pendingTokens (compact key 'pt')
     final updatedPendingTokens = List<String>.from(group.pendingTokens);
     final claimedMember = group.members[pendingMemberId];
     if (claimedMember?.inviteToken != null) {
       updatedPendingTokens.remove(claimedMember!.inviteToken);
     }
 
-    // 3. Update group.members map (preserve custom displayName & store linkedAccountName)
+    // 3. Update group.members map (compact key 'm', preserve custom displayName & store linkedAccountName)
     final updatedMembers = Map<String, GroupMember>.from(group.members);
     final existingMember = updatedMembers.remove(pendingMemberId);
     final customName = (existingMember != null && existingMember.displayName.isNotEmpty)
@@ -73,21 +73,22 @@ class GroupService {
     );
 
     batch.update(_firestore.collection('groups').doc(group.id), {
-      'memberIds': updatedMemberIds,
-      'pendingTokens': updatedPendingTokens,
-      'members': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
+      'mi': updatedMemberIds,
+      'pt': updatedPendingTokens,
+      'm': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
     });
 
-    // 4. Update expenses replacing pendingMemberId -> user.uid
-    final expensesQuery = await _firestore
+    // 4. Update expenses replacing pendingMemberId -> user.uid (compact keys 'g', 'p', 's')
+    final expensesSnap = await _firestore
         .collection('expenses')
-        .where('groupId', isEqualTo: group.id)
+        .where('g', isEqualTo: group.id)
         .get();
 
-    for (final expDoc in expensesQuery.docs) {
+    for (final expDoc in expensesSnap.docs) {
       final expData = expDoc.data();
-      final String paidById = expData['paidById'] ?? '';
-      final Map<String, dynamic> rawSplits = Map<String, dynamic>.from(expData['splits'] ?? {});
+      final String paidById = expData['p'] ?? expData['paidById'] ?? '';
+      final rawSplitsData = expData['s'] ?? expData['splits'] ?? {};
+      final Map<String, dynamic> rawSplits = Map<String, dynamic>.from(rawSplitsData);
 
       bool expNeedsUpdate = false;
       String newPaidById = paidById;
@@ -109,8 +110,8 @@ class GroupService {
 
       if (expNeedsUpdate) {
         batch.update(expDoc.reference, {
-          'paidById': newPaidById,
-          'splits': newSplits,
+          'p': newPaidById,
+          's': newSplits,
         });
       }
     }
@@ -145,7 +146,7 @@ class GroupService {
     if (token != null) {
       final query = await _firestore
           .collection('users')
-          .where('lookupTokens', arrayContains: token)
+          .where('lt', arrayContains: token)
           .get();
 
       if (query.docs.isNotEmpty) {
@@ -154,10 +155,10 @@ class GroupService {
         return MapEntry(
           userDoc.id,
           GroupMember(
-            displayName: userData['displayName'] ?? userData['name'] ?? displayName,
+            displayName: userData['dn'] ?? userData['displayName'] ?? userData['name'] ?? displayName,
             isClaimed: true,
-            photoUrl: userData['photoUrl'] as String?,
-            linkedAccountName: userData['displayName'] as String?,
+            photoUrl: userData['pu'] ?? userData['photoUrl'] as String?,
+            linkedAccountName: userData['dn'] ?? userData['displayName'] as String?,
           ),
         );
       }
@@ -215,15 +216,15 @@ class GroupService {
           pendingTokens.add(member.inviteToken!);
         }
 
-        // Write invites/{code} document in the same WriteBatch
+        // Write invites/{code} document in the same WriteBatch (compact keys co, g, pm, gn, pn, cb, ca)
         batch.set(_firestore.collection('invites').doc(code), {
-          'code': code,
-          'groupId': groupDocRef.id,
-          'pendingMemberId': memberId,
-          'groupName': name,
-          'pendingName': member.displayName,
-          'createdById': user.uid,
-          'createdAt': FieldValue.serverTimestamp(),
+          'co': code,
+          'g': groupDocRef.id,
+          'pm': memberId,
+          'gn': name,
+          'pn': member.displayName,
+          'cb': user.uid,
+          'ca': FieldValue.serverTimestamp(),
         });
       }
 
@@ -241,9 +242,10 @@ class GroupService {
       memberIds: memberIds,
       pendingTokens: pendingTokens,
       members: updatedMembersMap,
+      txCount: 0,
     );
 
-    // Save group document in the same WriteBatch
+    // Save group document in the same WriteBatch (compact keys n, ty, cb, ca, mi, pt, m, tc)
     batch.set(groupDocRef, newGroup.toMap());
 
     await batch.commit();
@@ -269,8 +271,8 @@ class GroupService {
   }) async {
     final user = _auth.currentUser;
     await _firestore.collection('groups').doc(groupId).update({
-      'name': name,
-      'type': type.toString().split('.').last,
+      'n': name,
+      'ty': type.toString().split('.').last,
     });
 
     await ActivityService().logActivity(
@@ -319,15 +321,15 @@ class GroupService {
           pendingTokens.add(member.inviteToken!);
         }
 
-        // Set/update invites/{code} doc in WriteBatch
+        // Set/update invites/{code} doc in WriteBatch (compact keys co, g, pm, gn, pn, cb, ca)
         batch.set(_firestore.collection('invites').doc(code), {
-          'code': code,
-          'groupId': groupId,
-          'pendingMemberId': memberId,
-          'groupName': name,
-          'pendingName': member.displayName,
-          'createdById': user.uid,
-          'createdAt': FieldValue.serverTimestamp(),
+          'co': code,
+          'g': groupId,
+          'pm': memberId,
+          'gn': name,
+          'pn': member.displayName,
+          'cb': user.uid,
+          'ca': FieldValue.serverTimestamp(),
         });
       }
 
@@ -343,13 +345,13 @@ class GroupService {
 
     final memberIds = updatedMembersMap.keys.toList();
 
-    // 3. Update group document in WriteBatch
+    // 3. Update group document in WriteBatch (compact keys n, ty, mi, pt, m)
     batch.update(_firestore.collection('groups').doc(groupId), {
-      'name': name,
-      'type': type.toString().split('.').last,
-      'memberIds': memberIds,
-      'pendingTokens': pendingTokens,
-      'members': updatedMembersMap.map((key, val) => MapEntry(key, val.toMap())),
+      'n': name,
+      'ty': type.toString().split('.').last,
+      'mi': memberIds,
+      'pt': pendingTokens,
+      'm': updatedMembersMap.map((key, val) => MapEntry(key, val.toMap())),
     });
 
     await batch.commit();
@@ -384,9 +386,9 @@ class GroupService {
 
     final batch = _firestore.batch();
     batch.update(_firestore.collection('groups').doc(groupId), {
-      'memberIds': updatedMemberIds,
-      'pendingTokens': updatedPendingTokens,
-      'members': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
+      'mi': updatedMemberIds,
+      'pt': updatedPendingTokens,
+      'm': updatedMembers.map((key, val) => MapEntry(key, val.toMap())),
     });
 
     if (removedMember != null && !removedMember.isClaimed && removedMember.inviteCode != null) {
@@ -398,17 +400,17 @@ class GroupService {
 
   Future<void> deleteGroup(String groupId) async {
     final groupDoc = await _firestore.collection('groups').doc(groupId).get();
-    final groupName = groupDoc.data()?['name'] ?? 'Group';
+    final groupName = groupDoc.data()?['n'] ?? groupDoc.data()?['name'] ?? 'Group';
 
     final batch = _firestore.batch();
     batch.delete(_firestore.collection('groups').doc(groupId));
 
-    final expenses = await _firestore
+    final expensesSnap = await _firestore
         .collection('expenses')
-        .where('groupId', isEqualTo: groupId)
+        .where('g', isEqualTo: groupId)
         .get();
 
-    for (var doc in expenses.docs) {
+    for (final doc in expensesSnap.docs) {
       batch.delete(doc.reference);
     }
 
@@ -430,14 +432,14 @@ class GroupService {
     return type.toString().split('.').last;
   }
 
-  // Get all groups for current user by memberIds arrayContains user.uid
+  // Get all groups for current user by memberIds arrayContains user.uid (compact key 'mi')
   Stream<List<Group>> getGroups() {
     final user = _auth.currentUser;
     if (user == null) throw Exception('User not authenticated');
 
     return _firestore
         .collection('groups')
-        .where('memberIds', arrayContains: user.uid)
+        .where('mi', arrayContains: user.uid)
         .snapshots()
         .map((snapshot) => snapshot.docs
         .map((doc) => Group.fromMap(doc.data(), doc.id))
@@ -485,7 +487,7 @@ class GroupService {
   Stream<List<GroupMember>> getGroupMembersByGroupName(String groupName) {
     return _firestore
         .collection('groups')
-        .where('name', isEqualTo: groupName)
+        .where('n', isEqualTo: groupName)
         .snapshots()
         .map((snapshot) => snapshot.docs
         .map((doc) => Group.fromMap(doc.data(), doc.id))
@@ -504,7 +506,7 @@ class GroupService {
 
       final groupsQuery = await _firestore
           .collection('groups')
-          .where('memberIds', arrayContains: currentUserId)
+          .where('mi', arrayContains: currentUserId)
           .get();
 
       for (final groupDoc in groupsQuery.docs) {

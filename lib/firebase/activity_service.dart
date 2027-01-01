@@ -80,19 +80,9 @@ class ActivityService {
         .orderBy('t', descending: true)
         .limit(50)
         .snapshots()
-        .asyncMap((snapshot) async {
-          if (snapshot.docs.isNotEmpty) {
-            return snapshot.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
-          }
-
-          // Fallback query for older uncompressed documents
-          final legacySnap = await _firestore
-              .collection('activity_logs')
-              .where('groupId', whereIn: limitedGroupIds)
-              .get();
-
-          return legacySnap.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
-        });
+        .map((snapshot) => snapshot.docs
+            .map((doc) => ActivityLog.fromMap(doc.data(), doc.id))
+            .toList());
   }
 
   /// Default fallback stream for all activities
@@ -102,18 +92,8 @@ class ActivityService {
         .orderBy('t', descending: true)
         .limit(50)
         .snapshots()
-        .asyncMap((snapshot) async {
-          if (snapshot.docs.isNotEmpty) {
-            return snapshot.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
-          }
-
-          final legacySnap = await _firestore
-              .collection('activity_logs')
-              .orderBy('timestamp', descending: true)
-              .limit(50)
-              .get();
-
-          return legacySnap.docs.map((doc) => ActivityLog.fromMap(doc.data(), doc.id)).toList();
-        });
+        .map((snapshot) => snapshot.docs
+            .map((doc) => ActivityLog.fromMap(doc.data(), doc.id))
+            .toList());
   }
 }

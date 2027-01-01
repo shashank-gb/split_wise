@@ -17,23 +17,23 @@ class GroupMember {
 
   factory GroupMember.fromMap(Map<String, dynamic> map) {
     return GroupMember(
-      displayName: map['displayName'] ?? map['name'] ?? 'Member',
-      isClaimed: map['isClaimed'] as bool? ?? false,
-      photoUrl: map['photoUrl'] as String?,
-      inviteToken: map['inviteToken'] as String?,
-      inviteCode: map['inviteCode'] as String?,
-      linkedAccountName: map['linkedAccountName'] as String?,
+      displayName: map['dn'] ?? map['displayName'] ?? map['name'] ?? 'Member',
+      isClaimed: map['ic'] ?? map['isClaimed'] as bool? ?? false,
+      photoUrl: map['pu'] ?? map['photoUrl'] as String?,
+      inviteToken: map['it'] ?? map['inviteToken'] as String?,
+      inviteCode: map['co'] ?? map['inviteCode'] as String?,
+      linkedAccountName: map['ln'] ?? map['linkedAccountName'] as String?,
     );
   }
 
   Map<String, dynamic> toMap() {
     return {
-      'displayName': displayName,
-      'isClaimed': isClaimed,
-      'photoUrl': photoUrl,
-      'inviteToken': inviteToken,
-      'inviteCode': inviteCode,
-      'linkedAccountName': linkedAccountName,
+      'dn': displayName,
+      'ic': isClaimed,
+      'pu': photoUrl,
+      'it': inviteToken,
+      'co': inviteCode,
+      'ln': linkedAccountName,
     };
   }
 

@@ -218,9 +218,9 @@ class _GroupsPageState extends State<GroupsPage> {
                             }
 
                             final data = inviteDoc.data() as Map<String, dynamic>;
-                            final groupId = data['groupId'] ?? '';
-                            final groupName = data['groupName'] ?? 'Group';
-                            final pendingName = data['pendingName'] ?? 'Member';
+                            final groupId = data['g'] ?? data['groupId'] ?? '';
+                            final groupName = data['gn'] ?? data['groupName'] ?? 'Group';
+                            final pendingName = data['pn'] ?? data['pendingName'] ?? 'Member';
 
                             final groupDoc = await FirebaseFirestore.instance.collection('groups').doc(groupId).get();
                             if (groupDoc.exists) {

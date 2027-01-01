@@ -13,19 +13,9 @@ class ExpenseService {
         .collection('expenses')
         .where('g', isEqualTo: groupId)
         .snapshots()
-        .asyncMap((snapshot) async {
-          if (snapshot.docs.isNotEmpty) {
-            return snapshot.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
-          }
-
-          // Fallback query for older uncompressed documents
-          final legacySnap = await _firestore
-              .collection('expenses')
-              .where('groupId', isEqualTo: groupId)
-              .get();
-
-          return legacySnap.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
-        });
+        .map((snapshot) => snapshot.docs
+            .map((doc) => Expense.fromMap(doc.data(), doc.id))
+            .toList());
   }
 
   Future<List<Expense>> fetchExpensesOfGroup(String groupId) async {
@@ -34,17 +24,9 @@ class ExpenseService {
         .where('g', isEqualTo: groupId)
         .get();
 
-    if (snapshot.docs.isNotEmpty) {
-      return snapshot.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
-    }
-
-    // Fallback query for older uncompressed documents
-    final legacySnap = await _firestore
-        .collection('expenses')
-        .where('groupId', isEqualTo: groupId)
-        .get();
-
-    return legacySnap.docs.map((doc) => Expense.fromMap(doc.data(), doc.id)).toList();
+    return snapshot.docs.map(
+            (doc) => Expense.fromMap(doc.data(), doc.id))
+        .toList();
   }
 
   Future<void> addExpense({
@@ -80,9 +62,9 @@ class ExpenseService {
       expMap['c'] = FieldValue.serverTimestamp();
       batch.set(expDocRef, expMap);
 
-      // Atomically increment txCount on group doc
+      // Atomically increment txCount on group doc using compact key 'tc'
       batch.update(_firestore.collection('groups').doc(groupId), {
-        'txCount': FieldValue.increment(1),
+        'tc': FieldValue.increment(1),
       });
 
       await batch.commit();
@@ -159,10 +141,10 @@ class ExpenseService {
 
     if (groupId.isNotEmpty) {
       final groupDoc = await _firestore.collection('groups').doc(groupId).get();
-      final currentTxCount = (groupDoc.data()?['txCount'] as num?)?.toInt() ?? 0;
+      final currentTxCount = (groupDoc.data()?['tc'] as num?)?.toInt() ?? 0;
       if (currentTxCount > 0) {
         batch.update(_firestore.collection('groups').doc(groupId), {
-          'txCount': FieldValue.increment(-1),
+          'tc': FieldValue.increment(-1),
         });
       }
     }
@@ -183,7 +165,7 @@ class ExpenseService {
     if (groupId.isEmpty) return 'Group';
     try {
       final docSnap = await _firestore.collection('groups').doc(groupId).get();
-      return docSnap.data()?['name'] ?? 'Group';
+      return docSnap.data()?['n'] ?? 'Group';
     } catch (_) {
       return 'Group';
     }
